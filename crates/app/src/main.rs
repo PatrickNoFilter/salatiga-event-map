@@ -2,29 +2,102 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDateTime, NaiveTime
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use shared::{Event, NewEvent};
+use std::sync::Mutex;
 
-/// API origin. In the browser we use the page's own origin so the site works
-/// from any host (localhost, Tailscale IP, or a real domain) with no rebuild.
-/// The env var is only a fallback for non-browser builds (e.g. Android shell).
-fn api_base() -> String {
+/// API origins, in try order. In the browser we use the page's own origin so
+/// the site works from any host (localhost, Tailscale IP, or a real domain)
+/// with no rebuild. The env vars are only for non-browser builds (e.g. the
+/// Android shell): EVENT_API_BASE_URL is the primary, and
+/// EVENT_API_BASE_URL_FALLBACK is tried when the primary does not answer
+/// (connection error or 5xx). A 4xx is a real answer and is never retried.
+fn api_bases() -> Vec<String> {
+    let mut bases: Vec<String> = Vec::new();
     // A build-time API URL wins when set (Android): in the Android WebView
     // the page origin is the asset-loader domain, not the live site.
     if let Some(v) = option_env!("EVENT_API_BASE_URL") {
         if !v.is_empty() {
-            return v.to_string();
+            bases.push(v.to_string());
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(win) = web_sys::window() {
-            if let Ok(origin) = win.location().origin() {
-                if !origin.is_empty() {
-                    return origin;
+    if let Some(v) = option_env!("EVENT_API_BASE_URL_FALLBACK") {
+        if !v.is_empty() && !bases.contains(&v.to_string()) {
+            bases.push(v.to_string());
+        }
+    }
+    if bases.is_empty() {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(win) = web_sys::window() {
+                if let Ok(origin) = win.location().origin() {
+                    if !origin.is_empty() {
+                        bases.push(origin);
+                    }
                 }
             }
         }
     }
-    "http://localhost:8080".to_string()
+    if bases.is_empty() {
+        bases.push("http://localhost:8080".to_string());
+    }
+    bases
+}
+
+fn api_base() -> String {
+    api_bases().into_iter().next().unwrap()
+}
+
+/// The base that answered most recently. Tried first next time, so the app
+/// sticks to the live host instead of re-probing a dead one on every call.
+static LAST_GOOD_BASE: Mutex<Option<String>> = Mutex::new(None);
+
+fn api_client() -> reqwest::Client {
+    // Note: reqwest on wasm32 has no ClientBuilder::timeout, so there is no
+    // per-attempt timeout here. Fallback still triggers on connection errors
+    // and 5xx; a dead Altare answers 502 (after ~13-20s), which falls back.
+    reqwest::Client::new()
+}
+
+fn ordered_bases() -> Vec<String> {
+    let mut bases = api_bases();
+    if let Ok(guard) = LAST_GOOD_BASE.lock() {
+        if let Some(last) = guard.as_ref() {
+            if let Some(pos) = bases.iter().position(|b| b == last) {
+                let good = bases.remove(pos);
+                bases.insert(0, good);
+            }
+        }
+    }
+    bases
+}
+
+fn remember_good_base(base: &str) {
+    if let Ok(mut guard) = LAST_GOOD_BASE.lock() {
+        *guard = Some(base.to_string());
+    }
+}
+
+/// One request, tried against each base in order. Falls back only on a
+/// connection error or 5xx; a 2xx or 4xx is returned as-is. A 5xx means the
+/// request never reached the API, so retrying a POST on the other host
+/// cannot double-submit.
+async fn api_send<F>(build: F) -> Result<reqwest::Response, String>
+where
+    F: Fn(reqwest::Client, String) -> reqwest::RequestBuilder,
+{
+    let mut last_err = String::from("no API base configured");
+    for base in ordered_bases() {
+        match build(api_client(), base.clone()).send().await {
+            Ok(resp) => {
+                if resp.status().is_success() || resp.status().is_client_error() {
+                    remember_good_base(&base);
+                    return Ok(resp);
+                }
+                last_err = format!("API returned {}", resp.status());
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(last_err)
 }
 
 const CITY_CENTER: [f64; 2] = [110.5076, -7.3307];
@@ -113,12 +186,7 @@ fn build_query(
 }
 
 async fn fetch_events(params: Vec<(String, String)>) -> Result<Vec<Event>, String> {
-    let resp = reqwest::Client::new()
-        .get(format!("{}/api/events", api_base()))
-        .query(&params)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = api_send(|c, b| c.get(format!("{b}/api/events")).query(&params)).await?;
     if !resp.status().is_success() {
         return Err(format!("API returned {}", resp.status()));
     }
@@ -140,7 +208,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><link rel="stylesheet" href="/assets/style.css?v=4" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><link rel="stylesheet" href="/assets/style.css?v=5" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -586,11 +654,7 @@ fn SubmitPanel(
         };
         spawn(async move {
             sending.set(true);
-            let result = reqwest::Client::new()
-                .post(format!("{}/api/events", api_base()))
-                .json(&payload)
-                .send()
-                .await;
+            let result = api_send(|c, b| c.post(format!("{b}/api/events")).json(&payload)).await;
             sending.set(false);
             match result {
                 Ok(resp) if resp.status().is_success() => {
@@ -694,12 +758,12 @@ fn AdminPanel(onclose: EventHandler<()>) -> Element {
         let t = token();
         spawn(async move {
             busy.set(true);
-            let resp = reqwest::Client::new()
-                .get(format!("{}/api/admin/events", api_base()))
-                .query(&[("status", "pending")])
-                .bearer_auth(&t)
-                .send()
-                .await;
+            let resp = api_send(|c, b| {
+                c.get(format!("{b}/api/admin/events"))
+                    .query(&[("status", "pending")])
+                    .bearer_auth(&t)
+            })
+            .await;
             busy.set(false);
             match resp {
                 Ok(r) if r.status().is_success() => {
@@ -717,8 +781,11 @@ fn AdminPanel(onclose: EventHandler<()>) -> Element {
     let decide = move |(id, action): (String, String)| {
         let t = token();
         spawn(async move {
-            let url = format!("{}/api/admin/events/{id}/{action}", api_base());
-            let resp = reqwest::Client::new().post(url).bearer_auth(&t).send().await;
+            let resp = api_send(|c, b| {
+                c.post(format!("{b}/api/admin/events/{id}/{action}"))
+                    .bearer_auth(&t)
+            })
+            .await;
             match resp {
                 Ok(r) if r.status().is_success() => {
                     list.set(list().into_iter().filter(|e| e.id.to_string() != id).collect());
