@@ -93,6 +93,15 @@ window.EventMap = {
             "food", "#1D4ED8",
             "arts", "#7C3AED",
             "community", "#0F766E",
+            "maintenance", "#B45309",
+            "expo", "#B91C1C",
+            "comedy", "#DB2777",
+            "competition", "#0369A1",
+            "culture", "#854D0E",
+            "party", "#9333EA",
+            "sport", "#15803D",
+            "workshop", "#0E7490",
+            "information", "#475569",
             "#444444",
           ],
         },
@@ -225,6 +234,14 @@ window.EventMap = {
     x.fillRect(9, 39, 14, 3);
     const img = x.getImageData(0, 0, s, s);
     this.map.addImage("cctv-cam", img, { pixelRatio: 2 });
+  },
+
+  setEventsVisible(on) {
+    if (!this.map) return;
+    const v = on ? "visible" : "none";
+    ["clusters", "cluster-count", "dots"].forEach((id) => {
+      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, "visibility", v);
+    });
   },
 
   setCctv(cams) {

@@ -191,16 +191,43 @@ fn build_query(
 const CCTV_WORKER_BASE: &str = "https://sem-cctv.salatigaeventmap.workers.dev";
 const CCTV_PORTAL_URL: &str = "https://cctv.salatiga.go.id";
 
+/// Deserialize an f64 that may arrive as a JSON number or a string
+/// (the Pemkot portal publishes coordinates as strings, sometimes padded).
+fn de_f64<'de, D>(d: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumOrStr {
+        Num(f64),
+        Str(String),
+    }
+    match NumOrStr::deserialize(d)? {
+        NumOrStr::Num(n) => Ok(n),
+        NumOrStr::Str(s) => s.trim().parse::<f64>().map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Camera {
+    #[serde(default)]
     id: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     location: String,
+    #[serde(deserialize_with = "de_f64", default)]
     lat: f64,
+    #[serde(deserialize_with = "de_f64", default)]
     lng: f64,
+    #[serde(default)]
     group: String,
+    #[serde(default)]
     operator: String,
+    #[serde(default)]
     snapshot: String,
+    #[serde(default)]
     color: String,
 }
 
@@ -274,6 +301,7 @@ fn App() -> Element {
     let mut cctv_loading = use_signal(|| false);
     let mut cctv_error = use_signal(|| None::<String>);
     let mut cctv_nonce = use_signal(|| 0u64);
+    let mut events_on = use_signal(|| true);
 
     // Initialise the map after mount. Retry until map.js is available.
     use_effect(move || {
@@ -448,6 +476,17 @@ fn App() -> Element {
         cameras().into_iter().find(|c| Some(c.id.clone()) == id)
     };
 
+    let toggle_events = move |_| {
+        let next = !events_on();
+        events_on.set(next);
+        if !next {
+            selected_id.set(None);
+        }
+        spawn(async move {
+            eval_script(format!("window.EventMap.setEventsVisible({next});")).await;
+        });
+    };
+
     let toggle_cctv = move |_| {
         let next = !cctv_on();
         cctv_on.set(next);
@@ -564,6 +603,8 @@ fn App() -> Element {
                 button { class: "icon-btn", title: "Map log", onclick: collect_log, "Log" }
             }
             div { class: "chips",
+                button { class: chip_class(events_on()), onclick: toggle_events, "Events" }
+                button { class: if cctv_on() { "chip cctv active" } else { "chip cctv" }, onclick: toggle_cctv, "📹 Camera" }
                 button { class: chip_class(preset() == "all"), onclick: move |_| preset.set("all".into()), "All" }
                 button { class: chip_class(preset() == "today"), onclick: move |_| preset.set("today".into()), "Today" }
                 button { class: chip_class(preset() == "weekend"), onclick: move |_| preset.set("weekend".into()), "This weekend" }
@@ -578,14 +619,13 @@ fn App() -> Element {
                     }
                 }
                 button { class: chip_class(free_only()), onclick: move |_| free_only.set(!free_only()), "Free" }
-                button { class: if cctv_on() { "chip cctv active" } else { "chip cctv" }, onclick: toggle_cctv, "📹 CCTV" }
             }
         }
 
-        if loading() && events().is_empty() {
+        if events_on() && loading() && events().is_empty() {
             div { class: "state-box", "Loading events…" }
         }
-        if !loading() && events().is_empty() && api_error().is_none() {
+        if events_on() && !loading() && events().is_empty() && api_error().is_none() {
             div { class: "state-box", "No events here. Try zooming out." }
         }
         if let Some(err) = api_error() {
@@ -595,7 +635,9 @@ fn App() -> Element {
             div { class: "state-box", "{msg}" }
         }
 
-        EventList { events: events(), on_pick }
+        if events_on() {
+            EventList { events: events(), on_pick }
+        }
 
         if let Some(ev) = selected_event {
             DetailCard { event: ev, onclose: move |_| selected_id.set(None) }
