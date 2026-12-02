@@ -557,6 +557,23 @@ fn App() -> Element {
             });
         }
     };
+    let on_pick_cam = move |id: String| {
+        let coords = cameras
+            .peek()
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| (c.lat, c.lng));
+        selected_cam.set(Some(id));
+        cctv_playing.set(false);
+        cctv_loading.set(false);
+        cctv_error.set(None);
+        cctv_nonce.set(Utc::now().timestamp() as u64);
+        if let Some((lat, lng)) = coords {
+            spawn(async move {
+                eval_script(format!("window.EventMap.flyTo({lat},{lng},16);")).await;
+            });
+        }
+    };
     let open_submit = move |_| {
         picked.set(None);
         pick_mode.set(true);
@@ -635,7 +652,9 @@ fn App() -> Element {
             div { class: "state-box", "{msg}" }
         }
 
-        if events_on() {
+        if cctv_on() && cctv_loaded() {
+            CctvList { cameras: cameras(), on_pick: on_pick_cam }
+        } else if events_on() {
             EventList { events: events(), on_pick }
         }
 
@@ -736,6 +755,50 @@ fn EventRow(event: Event, on_pick: EventHandler<String>) -> Element {
             div { class: "m",
                 span { class: "badge {event.category}", "{event.category}" }
                 " · {fmt_wib(&event.starts_at)} · {event.venue_name}"
+            }
+        }
+    }
+}
+
+#[component]
+fn CctvList(cameras: Vec<Camera>, on_pick: EventHandler<String>) -> Element {
+    // Group order = first appearance in the served list, then name.
+    let mut groups: Vec<String> = Vec::new();
+    for c in &cameras {
+        if !groups.contains(&c.group) {
+            groups.push(c.group.clone());
+        }
+    }
+    let mut sorted = cameras.clone();
+    sorted.sort_by(|a, b| {
+        let ga = groups.iter().position(|g| g == &a.group).unwrap_or(usize::MAX);
+        let gb = groups.iter().position(|g| g == &b.group).unwrap_or(usize::MAX);
+        ga.cmp(&gb).then_with(|| a.name.cmp(&b.name))
+    });
+    rsx! {
+        div { class: "sidebar",
+            h2 { "Cameras ({sorted.len()})" }
+            div { class: "list",
+                for cam in sorted.iter() {
+                    CctvRow { camera: cam.clone(), on_pick }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CctvRow(camera: Camera, on_pick: EventHandler<String>) -> Element {
+    let cam_id = camera.id.clone();
+    rsx! {
+        button {
+            key: "{camera.id}",
+            class: "list-item",
+            onclick: move |_| on_pick.call(cam_id.clone()),
+            div { class: "t", "📹 {camera.name}" }
+            div { class: "m",
+                span { class: "badge", style: "background:{camera.color};", "{camera.group}" }
+                " · {camera.location} · {camera.operator}"
             }
         }
     }
