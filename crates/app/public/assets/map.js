@@ -124,6 +124,69 @@ window.EventMap = {
         }));
       });
 
+      // CCTV layer (Pemkot Salatiga public cameras). Hidden until toggled.
+      this.map.addSource("cctv", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+        cluster: true,
+        clusterRadius: 50,
+        clusterMaxZoom: 14,
+      });
+      this._addCctvIcon();
+      this.map.addLayer({
+        id: "cctv-clusters",
+        type: "circle",
+        source: "cctv",
+        filter: ["has", "point_count"],
+        layout: { visibility: "none" },
+        paint: {
+          "circle-color": "#B91C1C",
+          "circle-radius": 18,
+          "circle-stroke-width": 3,
+          "circle-stroke-color": "#fff",
+        },
+      });
+      this.map.addLayer({
+        id: "cctv-cluster-count",
+        type: "symbol",
+        source: "cctv",
+        filter: ["has", "point_count"],
+        layout: { visibility: "none", "text-field": ["get", "point_count_abbreviated"], "text-size": 13 },
+        paint: { "text-color": "#fff" },
+      });
+      this.map.addLayer({
+        id: "cctv-dots",
+        type: "circle",
+        source: "cctv",
+        filter: ["!", ["has", "point_count"]],
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": 12,
+          "circle-stroke-width": 3,
+          "circle-stroke-color": "#fff",
+          "circle-color": ["get", "color"],
+        },
+      });
+      this.map.addLayer({
+        id: "cctv-icons",
+        type: "symbol",
+        source: "cctv",
+        filter: ["!", ["has", "point_count"]],
+        layout: { visibility: "none", "icon-image": "cctv-cam", "icon-size": 0.5, "icon-allow-overlap": true },
+      });
+      const cctvClick = (e) => {
+        const id = e.features[0].properties.id;
+        window.dispatchEvent(new CustomEvent("cctv-selected", { detail: id }));
+      };
+      this.map.on("click", "cctv-dots", cctvClick);
+      this.map.on("click", "cctv-icons", cctvClick);
+      this.map.on("click", "cctv-clusters", (e) => {
+        const f = e.features[0];
+        this.map.getSource("cctv")
+          .getClusterExpansionZoom(f.properties.cluster_id)
+          .then((z) => this.map.easeTo({ center: f.geometry.coordinates, zoom: z }));
+      });
+
       window.dispatchEvent(new CustomEvent("map-ready"));
     });
   },
@@ -139,6 +202,101 @@ window.EventMap = {
       })),
     };
     this.map.getSource("events").setData(fc);
+  },
+
+  // Draw a small white CCTV-camera glyph for the cctv-icons symbol layer.
+  _addCctvIcon() {
+    if (!this.map || this.map.hasImage("cctv-cam")) return;
+    const s = 48;
+    const c = document.createElement("canvas");
+    c.width = s; c.height = s;
+    const x = c.getContext("2d");
+    x.fillStyle = "#ffffff";
+    // camera body
+    x.beginPath();
+    if (x.roundRect) x.roundRect(6, 16, 24, 16, 4); else x.rect(6, 16, 24, 16);
+    x.fill();
+    // lens cone
+    x.beginPath();
+    x.moveTo(30, 20); x.lineTo(42, 15); x.lineTo(42, 33); x.lineTo(30, 28);
+    x.closePath(); x.fill();
+    // mount
+    x.fillRect(14, 32, 4, 7);
+    x.fillRect(9, 39, 14, 3);
+    const img = x.getImageData(0, 0, s, s);
+    this.map.addImage("cctv-cam", img, { pixelRatio: 2 });
+  },
+
+  setCctv(cams) {
+    if (!this.map || !this.map.getSource("cctv")) return;
+    const fc = {
+      type: "FeatureCollection",
+      features: cams.map((c) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [c.lng, c.lat] },
+        properties: { id: c.id, name: c.name, group: c.group, color: c.color || "#444444" },
+      })),
+    };
+    this.map.getSource("cctv").setData(fc);
+  },
+
+  setCctvVisible(on) {
+    if (!this.map) return;
+    const v = on ? "visible" : "none";
+    ["cctv-clusters", "cctv-cluster-count", "cctv-dots", "cctv-icons"].forEach((id) => {
+      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, "visibility", v);
+    });
+  },
+
+  // Play a camera's HLS stream (via the sem-cctv Worker proxy) into a
+  // <video> element. Dispatches cctv-playing / cctv-error for the Rust side.
+  playCctv(elId, url) {
+    this.stopCctv();
+    const el = document.getElementById(elId);
+    if (!el) {
+      window.dispatchEvent(new CustomEvent("cctv-error", { detail: "Video player not ready" }));
+      return;
+    }
+    el.setAttribute("playsinline", "");
+    const fail = (msg) => {
+      window.dispatchEvent(new CustomEvent("cctv-error", { detail: msg }));
+    };
+    if (window.Hls && Hls.isSupported()) {
+      const hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 10 });
+      this._hls = hls;
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        el.play().catch(() => {});
+        window.dispatchEvent(new CustomEvent("cctv-playing"));
+      });
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (data && data.fatal) {
+          this.stopCctv();
+          fail("Live stream unavailable right now — the camera may be offline.");
+        }
+      });
+      hls.loadSource(url);
+      hls.attachMedia(el);
+    } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
+      el.src = url;
+      el.addEventListener("loadedmetadata", () => {
+        el.play().catch(() => {});
+        window.dispatchEvent(new CustomEvent("cctv-playing"));
+      }, { once: true });
+      el.addEventListener("error", () => fail("Live stream unavailable right now — the camera may be offline."), { once: true });
+    } else {
+      fail("Live video is not supported in this browser — open the official portal instead.");
+    }
+  },
+
+  stopCctv() {
+    if (this._hls) {
+      try { this._hls.destroy(); } catch (e) {}
+      this._hls = null;
+    }
+    const el = document.getElementById("cctv-video");
+    if (el) {
+      try { el.pause(); el.removeAttribute("src"); el.load(); } catch (e) {}
+    }
   },
 
   flyTo(lat, lng, zoom) {

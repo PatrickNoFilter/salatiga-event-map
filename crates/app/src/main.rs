@@ -185,6 +185,33 @@ fn build_query(
     params
 }
 
+/// Cloudflare Worker that proxies the Pemkot CCTV HLS streams (the stream
+/// servers only answer requests carrying the portal's Origin/Referer, which
+/// a browser cannot fake). Video bandwidth rides Cloudflare, not Render.
+const CCTV_WORKER_BASE: &str = "https://sem-cctv.salatigaeventmap.workers.dev";
+const CCTV_PORTAL_URL: &str = "https://cctv.salatiga.go.id";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct Camera {
+    id: String,
+    name: String,
+    location: String,
+    lat: f64,
+    lng: f64,
+    group: String,
+    operator: String,
+    snapshot: String,
+    color: String,
+}
+
+async fn fetch_cctv() -> Result<Vec<Camera>, String> {
+    let resp = api_send(|c, b| c.get(format!("{b}/api/cctv"))).await?;
+    if !resp.status().is_success() {
+        return Err(format!("API returned {}", resp.status()));
+    }
+    resp.json::<Vec<Camera>>().await.map_err(|e| e.to_string())
+}
+
 async fn fetch_events(params: Vec<(String, String)>) -> Result<Vec<Event>, String> {
     let resp = api_send(|c, b| c.get(format!("{b}/api/events")).query(&params)).await?;
     if !resp.status().is_success() {
@@ -208,7 +235,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><link rel="stylesheet" href="/assets/style.css?v=5" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=6" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -238,6 +265,15 @@ fn App() -> Element {
     let mut toast = use_signal(|| None::<String>);
     let mut log_text = use_signal(String::new);
     let mut show_log = use_signal(|| false);
+    // CCTV layer state
+    let mut cctv_on = use_signal(|| false);
+    let mut cameras = use_signal(Vec::<Camera>::new);
+    let mut cctv_loaded = use_signal(|| false);
+    let mut selected_cam = use_signal(|| None::<String>);
+    let mut cctv_playing = use_signal(|| false);
+    let mut cctv_loading = use_signal(|| false);
+    let mut cctv_error = use_signal(|| None::<String>);
+    let mut cctv_nonce = use_signal(|| 0u64);
 
     // Initialise the map after mount. Retry until map.js is available.
     use_effect(move || {
@@ -259,6 +295,9 @@ fn App() -> Element {
                 window.addEventListener("event-selected", (e) => dioxus.send({kind:"select", id:String(e.detail)}));
                 window.addEventListener("map-moved", (e) => dioxus.send({kind:"moved", bounds:e.detail}));
                 window.addEventListener("map-clicked", (e) => dioxus.send({kind:"clicked", point:e.detail}));
+                window.addEventListener("cctv-selected", (e) => dioxus.send({kind:"cctv-select", id:String(e.detail)}));
+                window.addEventListener("cctv-playing", () => dioxus.send({kind:"cctv-playing"}));
+                window.addEventListener("cctv-error", (e) => dioxus.send({kind:"cctv-error", message:String(e.detail || "Stream unavailable")}));
                 "#,
             );
             loop {
@@ -271,7 +310,38 @@ fn App() -> Element {
                     "select" => {
                         if let Some(id) = msg.get("id").and_then(|v| v.as_str()) {
                             selected_id.set(Some(id.to_string()));
+                            selected_cam.set(None);
+                            cctv_playing.set(false);
+                            cctv_loading.set(false);
+                            cctv_error.set(None);
+                            spawn(async move {
+                                eval_script("window.EventMap.stopCctv();".into()).await;
+                            });
                         }
+                    }
+                    "cctv-select" => {
+                        if let Some(id) = msg.get("id").and_then(|v| v.as_str()) {
+                            selected_id.set(None);
+                            selected_cam.set(Some(id.to_string()));
+                            cctv_playing.set(false);
+                            cctv_loading.set(false);
+                            cctv_error.set(None);
+                            cctv_nonce.set(Utc::now().timestamp() as u64);
+                            spawn(async move {
+                                eval_script("window.EventMap.stopCctv();".into()).await;
+                            });
+                        }
+                    }
+                    "cctv-playing" => {
+                        cctv_loading.set(false);
+                        cctv_playing.set(true);
+                        cctv_error.set(None);
+                    }
+                    "cctv-error" => {
+                        cctv_loading.set(false);
+                        cctv_playing.set(false);
+                        let m = msg.get("message").and_then(|v| v.as_str()).unwrap_or("Stream unavailable").to_string();
+                        cctv_error.set(Some(m));
                     }
                     "clicked" => {
                         if *pick_mode.peek() {
@@ -355,9 +425,84 @@ fn App() -> Element {
         }
     });
 
+    // Push the camera list into MapLibre once both the map and the list exist.
+    use_effect(move || {
+        let ready = map_ready();
+        let cams = cameras();
+        let on = cctv_on();
+        if ready && !cams.is_empty() {
+            spawn(async move {
+                if let Ok(json) = serde_json::to_string(&cams) {
+                    eval_script(format!("window.EventMap.setCctv({json}); window.EventMap.setCctvVisible({on});")).await;
+                }
+            });
+        }
+    });
+
     let selected_event = {
         let id = selected_id();
         events().into_iter().find(|e| Some(e.id.to_string()) == id)
+    };
+    let selected_camera = {
+        let id = selected_cam();
+        cameras().into_iter().find(|c| Some(c.id.clone()) == id)
+    };
+
+    let toggle_cctv = move |_| {
+        let next = !cctv_on();
+        cctv_on.set(next);
+        if next {
+            if !cctv_loaded() {
+                spawn(async move {
+                    match fetch_cctv().await {
+                        Ok(list) => {
+                            cameras.set(list);
+                            cctv_loaded.set(true);
+                        }
+                        Err(e) => toast.set(Some(format!("Cannot load cameras: {e}"))),
+                    }
+                });
+            } else {
+                spawn(async move {
+                    eval_script("window.EventMap.setCctvVisible(true);".into()).await;
+                });
+            }
+        } else {
+            selected_cam.set(None);
+            cctv_playing.set(false);
+            cctv_loading.set(false);
+            cctv_error.set(None);
+            spawn(async move {
+                eval_script("window.EventMap.stopCctv(); window.EventMap.setCctvVisible(false);".into()).await;
+            });
+        }
+    };
+
+    let close_camera = move |_| {
+        selected_cam.set(None);
+        cctv_playing.set(false);
+        cctv_loading.set(false);
+        cctv_error.set(None);
+        spawn(async move {
+            eval_script("window.EventMap.stopCctv();".into()).await;
+        });
+    };
+
+    let play_camera = move |cam_id: String| {
+        cctv_error.set(None);
+        cctv_loading.set(true);
+        spawn(async move {
+            let url = format!("{CCTV_WORKER_BASE}/cctv/{cam_id}/index.m3u8");
+            eval_script(format!("window.EventMap.playCctv('cctv-video', '{url}');")).await;
+        });
+    };
+
+    let stop_camera = move |_| {
+        cctv_playing.set(false);
+        cctv_loading.set(false);
+        spawn(async move {
+            eval_script("window.EventMap.stopCctv();".into()).await;
+        });
     };
 
     let on_pick = move |id: String| {
@@ -392,7 +537,7 @@ fn App() -> Element {
         show_log.set(true);
         spawn(async move {
             let mut eval = document::eval(
-                r#"(function(){ var lines=[]; lines.push('url: '+location.href); lines.push('origin: '+location.origin); lines.push('maplibregl: '+(typeof maplibregl==='undefined'?'MISSING':'ok')); lines.push('EventMap: '+(typeof window.EventMap==='undefined'?'MISSING':'ok')); var m=document.getElementById('map'); if(!m){lines.push('#map: NO ELEMENT');} else { var r=m.getBoundingClientRect(); var cs=getComputedStyle(m); lines.push('#map: h='+Math.round(r.height)+'px w='+Math.round(r.width)+'px offsetH='+m.offsetHeight+' cssH='+cs.height+' cssMinH='+cs.minHeight); } lines.push('EventMap.map: '+(window.EventMap&&window.EventMap.map?'created':'null')); var c=m?m.querySelector('canvas'):null; lines.push('canvas: '+(c?('yes '+c.width+'x'+c.height):'none')); lines.push('mapLoaded: '+(window.EventMap&&window.EventMap.map&&window.EventMap.map.loaded?window.EventMap.map.loaded():'n/a')); lines.push('err: '+(window.__mapErr||'none')); lines.push('events: '+document.querySelectorAll('.list-item').length); dioxus.send(lines.join('\n')); })();"#,
+                r#"(function(){ var lines=[]; lines.push('url: '+location.href); lines.push('origin: '+location.origin); lines.push('maplibregl: '+(typeof maplibregl==='undefined'?'MISSING':'ok')); lines.push('EventMap: '+(typeof window.EventMap==='undefined'?'MISSING':'ok')); var m=document.getElementById('map'); if(!m){lines.push('#map: NO ELEMENT');} else { var r=m.getBoundingClientRect(); var cs=getComputedStyle(m); lines.push('#map: h='+Math.round(r.height)+'px w='+Math.round(r.width)+'px offsetH='+m.offsetHeight+' cssH='+cs.height+' cssMinH='+cs.minHeight); } lines.push('EventMap.map: '+(window.EventMap&&window.EventMap.map?'created':'null')); var c=m?m.querySelector('canvas'):null; lines.push('canvas: '+(c?('yes '+c.width+'x'+c.height):'none')); lines.push('mapLoaded: '+(window.EventMap&&window.EventMap.map&&window.EventMap.map.loaded?window.EventMap.map.loaded():'n/a')); lines.push('err: '+(window.__mapErr||'none')); lines.push('events: '+document.querySelectorAll('.list-item').length); lines.push('Hls: '+(typeof Hls==='undefined'?'MISSING':'ok')); lines.push('cctv source: '+(window.EventMap&&window.EventMap.map&&window.EventMap.map.getSource('cctv')?'yes':'no')); dioxus.send(lines.join('\n')); })();"#,
             );
             if let Ok(v) = eval.recv::<serde_json::Value>().await {
                 if let Some(s) = v.as_str() {
@@ -433,6 +578,7 @@ fn App() -> Element {
                     }
                 }
                 button { class: chip_class(free_only()), onclick: move |_| free_only.set(!free_only()), "Free" }
+                button { class: if cctv_on() { "chip cctv active" } else { "chip cctv" }, onclick: toggle_cctv, "📹 CCTV" }
             }
         }
 
@@ -453,6 +599,19 @@ fn App() -> Element {
 
         if let Some(ev) = selected_event {
             DetailCard { event: ev, onclose: move |_| selected_id.set(None) }
+        }
+
+        if let Some(cam) = selected_camera {
+            CctvCard {
+                camera: cam,
+                playing: cctv_playing(),
+                loading: cctv_loading(),
+                error: cctv_error(),
+                nonce: cctv_nonce(),
+                onclose: close_camera,
+                onplay: play_camera,
+                onstop: stop_camera,
+            }
         }
 
         if show_submit() {
@@ -589,6 +748,63 @@ fn DetailCard(event: Event, onclose: EventHandler<()>) -> Element {
                     "Share"
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn CctvCard(
+    camera: Camera,
+    playing: bool,
+    loading: bool,
+    error: Option<String>,
+    nonce: u64,
+    onclose: EventHandler<()>,
+    onplay: EventHandler<String>,
+    onstop: EventHandler<()>,
+) -> Element {
+    let cam_id = camera.id.clone();
+    let snap_url = format!("{}?v={}", camera.snapshot, nonce);
+    rsx! {
+        div { class: "card", key: "{camera.id}",
+            div { style: "display:flex; justify-content:space-between; align-items:flex-start;",
+                span { class: "badge", style: "background:{camera.color};", "📹 {camera.group}" }
+                button { class: "close", title: "Close", onclick: move |_| onclose.call(()), "×" }
+            }
+            h1 { "{camera.name}" }
+            div { class: "meta", "📍 {camera.location}" }
+            div { class: "meta", "👤 {camera.operator}" }
+            video {
+                id: "cctv-video",
+                class: if playing || loading { "cctv-video" } else { "cctv-video hidden" },
+                controls: true,
+                muted: true,
+                autoplay: true,
+            }
+            if !playing && !loading && !camera.snapshot.is_empty() {
+                img { src: "{snap_url}", alt: "{camera.name}" }
+            }
+            if loading {
+                div { class: "meta", "Connecting to live stream…" }
+            }
+            if let Some(err) = error {
+                div { class: "cctv-error", "{err}" }
+            }
+            div { class: "actions",
+                if playing || loading {
+                    button { class: "btn", onclick: move |_| onstop.call(()), "⏹ Stop" }
+                } else {
+                    button { class: "btn primary", onclick: move |_| onplay.call(cam_id.clone()), "▶ Watch live" }
+                }
+                a { class: "btn", href: "{CCTV_PORTAL_URL}", target: "_blank", "Official portal" }
+                a {
+                    class: "btn",
+                    href: "https://www.google.com/maps/dir/?api=1&destination={camera.lat},{camera.lng}",
+                    target: "_blank",
+                    "Directions"
+                }
+            }
+            div { class: "cctv-attr", "CCTV Pemkot Salatiga — Dishub / Diskominfo Kota Salatiga" }
         }
     }
 }

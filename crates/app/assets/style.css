@@ -159,3 +159,10 @@ html, body, #main {
   .form-grid { grid-template-columns: 1fr; }
   .topbar { padding-left: 10px; padding-right: 10px; }
 }
+
+/* CCTV layer */
+.chip.cctv.active { background: #B91C1C; border-color: #B91C1C; }
+.cctv-video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; margin-bottom: 12px; }
+.cctv-video.hidden { display: none; }
+.cctv-error { color: #b91c1c; font-size: 13px; margin: 8px 0; }
+.cctv-attr { font-size: 11px; color: var(--muted); margin-top: 10px; }

@@ -15,6 +15,8 @@ use tower_governor::{governor::GovernorConfigBuilder, GovernorLayer};
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
+mod cctv;
+
 #[derive(Clone)]
 struct AppState {
     pool: PgPool,
@@ -95,6 +97,7 @@ async fn main() {
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/events", events_get.merge(events_post))
         .route("/api/events/{id}", get(get_event))
+        .route("/api/cctv", get(cctv::list_cctv))
         .merge(admin_router)
         .layer(CorsLayer::permissive()) // tighten before production
         .with_state(state);
