@@ -41,9 +41,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length) if length else None
         headers = {}
-        for key in ("Content-Type", "Authorization", "Accept"):
+        for key in ("Content-Type", "Authorization", "Accept", "User-Agent", "X-Real-IP"):
             if self.headers.get(key):
                 headers[key] = self.headers[key]
+        # Preserve the real client IP for the API (visitor stats read
+        # X-Forwarded-For; without this every visitor looks like 127.0.0.1
+        # with a Python-urllib user agent).
+        client_ip = self.client_address[0]
+        incoming_xff = self.headers.get("X-Forwarded-For")
+        headers["X-Forwarded-For"] = (
+            f"{incoming_xff}, {client_ip}" if incoming_xff else client_ip
+        )
         req = urllib.request.Request(target, data=body, headers=headers, method=self.command)
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
