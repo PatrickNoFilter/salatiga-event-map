@@ -34,11 +34,12 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "api"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "axum",
  "chrono",
  "dotenvy",
+ "reqwest",
  "serde",
  "serde_json",
  "shared",
@@ -53,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "dioxus",
@@ -3147,7 +3148,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "serde",

@@ -188,6 +188,9 @@ fn build_query(
 /// Cloudflare Worker that proxies the Pemkot CCTV HLS streams (the stream
 /// servers only answer requests carrying the portal's Origin/Referer, which
 /// a browser cannot fake). Video bandwidth rides Cloudflare, not Render.
+/// Primary stream source; if it fails (e.g. Pemkot's TLS certificate
+/// expired 2026-12-03), playback falls back to the API's own
+/// /api/cctv-stream proxy on the API host.
 const CCTV_WORKER_BASE: &str = "https://sem-cctv.salatigaeventmap.workers.dev";
 const CCTV_PORTAL_URL: &str = "https://cctv.salatiga.go.id";
 
@@ -531,8 +534,12 @@ fn App() -> Element {
         cctv_error.set(None);
         cctv_loading.set(true);
         spawn(async move {
-            let url = format!("{CCTV_WORKER_BASE}/cctv/{cam_id}/index.m3u8");
-            eval_script(format!("window.EventMap.playCctv('cctv-video', '{url}');")).await;
+            let worker = format!("{CCTV_WORKER_BASE}/cctv/{cam_id}/index.m3u8");
+            let proxy = format!("{}/api/cctv-stream/{cam_id}/index.m3u8", api_base());
+            eval_script(format!(
+                "window.EventMap.playCctv('cctv-video', ['{worker}', '{proxy}']);"
+            ))
+            .await;
         });
     };
 
@@ -869,7 +876,19 @@ fn CctvCard(
     onstop: EventHandler<()>,
 ) -> Element {
     let cam_id = camera.id.clone();
-    let snap_url = format!("{}?v={}", camera.snapshot, nonce);
+    // Snapshot: direct from the portal first; if that fails (expired TLS
+    // cert), fall back to the API proxy snapshot for this camera.
+    let mut snap_fb_for = use_signal(String::new);
+    let snap_url = if snap_fb_for() == camera.id {
+        format!(
+            "{}/api/cctv-stream/{}/snapshot.jpg?v={}",
+            api_base(),
+            camera.id,
+            nonce
+        )
+    } else {
+        format!("{}?v={}", camera.snapshot, nonce)
+    };
     rsx! {
         div { class: "card", key: "{camera.id}",
             div { style: "display:flex; justify-content:space-between; align-items:flex-start;",
@@ -887,7 +906,14 @@ fn CctvCard(
                 autoplay: true,
             }
             if !playing && !loading && !camera.snapshot.is_empty() {
-                img { src: "{snap_url}", alt: "{camera.name}" }
+                img {
+                    src: "{snap_url}",
+                    alt: "{camera.name}",
+                    onerror: {
+                        let cid = camera.id.clone();
+                        move |_| snap_fb_for.set(cid.clone())
+                    },
+                }
             }
             if loading {
                 div { class: "meta", "Connecting to live stream…" }

@@ -267,7 +267,10 @@ window.EventMap = {
 
   // Play a camera's HLS stream (via the sem-cctv Worker proxy) into a
   // <video> element. Dispatches cctv-playing / cctv-error for the Rust side.
-  playCctv(elId, url) {
+  playCctv(elId, urls) {
+    // urls: one stream URL or an array tried in order (Worker first, API
+    // proxy fallback). A fatal error or a 10 s manifest timeout moves to
+    // the next URL; cctv-error fires only after the last one fails.
     this.stopCctv();
     const el = document.getElementById(elId);
     if (!el) {
@@ -275,37 +278,52 @@ window.EventMap = {
       return;
     }
     el.setAttribute("playsinline", "");
-    const fail = (msg) => {
-      window.dispatchEvent(new CustomEvent("cctv-error", { detail: msg }));
+    const list = Array.isArray(urls) ? urls : [urls];
+    const token = (this._cctvToken = (this._cctvToken || 0) + 1);
+    const fail = () => {
+      window.dispatchEvent(new CustomEvent("cctv-error", { detail: "Live stream unavailable right now — the camera may be offline." }));
     };
-    if (window.Hls && Hls.isSupported()) {
-      const hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 10 });
-      this._hls = hls;
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    const attempt = (i) => {
+      if (token !== this._cctvToken) return; // superseded or stopped
+      if (i >= list.length) { fail(); return; }
+      const url = list[i];
+      let settled = false;
+      const timer = setTimeout(() => { if (!settled) { settled = true; attempt(i + 1); } }, 10000);
+      const ok = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         el.play().catch(() => {});
         window.dispatchEvent(new CustomEvent("cctv-playing"));
-      });
-      hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data && data.fatal) {
-          this.stopCctv();
-          fail("Live stream unavailable right now — the camera may be offline.");
-        }
-      });
-      hls.loadSource(url);
-      hls.attachMedia(el);
-    } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
-      el.src = url;
-      el.addEventListener("loadedmetadata", () => {
-        el.play().catch(() => {});
-        window.dispatchEvent(new CustomEvent("cctv-playing"));
-      }, { once: true });
-      el.addEventListener("error", () => fail("Live stream unavailable right now — the camera may be offline."), { once: true });
-    } else {
-      fail("Live video is not supported in this browser — open the official portal instead.");
-    }
+      };
+      const bad = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        attempt(i + 1);
+      };
+      if (window.Hls && Hls.isSupported()) {
+        if (this._hls) { try { this._hls.destroy(); } catch (e) {} this._hls = null; }
+        const hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 10 });
+        this._hls = hls;
+        hls.on(Hls.Events.MANIFEST_PARSED, ok);
+        hls.on(Hls.Events.ERROR, (_ev, data) => { if (data && data.fatal) bad(); });
+        hls.loadSource(url);
+        hls.attachMedia(el);
+      } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
+        el.addEventListener("loadedmetadata", ok, { once: true });
+        el.addEventListener("error", bad, { once: true });
+        el.src = url;
+      } else {
+        clearTimeout(timer);
+        window.dispatchEvent(new CustomEvent("cctv-error", { detail: "Live video is not supported in this browser — open the official portal instead." }));
+      }
+    };
+    attempt(0);
   },
 
   stopCctv() {
+    this._cctvToken = (this._cctvToken || 0) + 1;
     if (this._hls) {
       try { this._hls.destroy(); } catch (e) {}
       this._hls = null;

@@ -98,6 +98,9 @@ async fn main() {
         .route("/api/events", events_get.merge(events_post))
         .route("/api/events/{id}", get(get_event))
         .route("/api/cctv", get(cctv::list_cctv))
+        .route("/api/cctv-stream/{id}/index.m3u8", get(cctv::cctv_index))
+        .route("/api/cctv-stream/{id}/p", get(cctv::cctv_proxy))
+        .route("/api/cctv-stream/{id}/snapshot.jpg", get(cctv::cctv_snapshot))
         .merge(admin_router)
         .layer(CorsLayer::permissive()) // tighten before production
         .with_state(state);
