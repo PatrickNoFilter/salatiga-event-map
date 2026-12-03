@@ -16,6 +16,7 @@ use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
 mod cctv;
+mod visits;
 
 #[derive(Clone)]
 struct AppState {
@@ -91,6 +92,7 @@ async fn main() {
         .route("/api/admin/events/{id}/approve", post(admin_set_status_approve))
         .route("/api/admin/events/{id}/reject", post(admin_set_status_reject))
         .route("/api/admin/events/{id}/cancel", post(admin_set_status_cancel))
+        .route("/api/admin/stats", get(visits::admin_stats))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
 
     let app = Router::new()
@@ -98,6 +100,7 @@ async fn main() {
         .route("/api/events", events_get.merge(events_post))
         .route("/api/events/{id}", get(get_event))
         .route("/api/cctv", get(cctv::list_cctv))
+        .route("/api/visit", post(visits::record_visit))
         .route("/api/cctv-stream/{id}/index.m3u8", get(cctv::cctv_index))
         .route("/api/cctv-stream/{id}/p", get(cctv::cctv_proxy))
         .route("/api/cctv-stream/{id}/snapshot.jpg", get(cctv::cctv_snapshot))

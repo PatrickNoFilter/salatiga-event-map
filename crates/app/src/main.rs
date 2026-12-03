@@ -265,7 +265,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=6" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=7" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -305,6 +305,18 @@ fn App() -> Element {
     let mut cctv_error = use_signal(|| None::<String>);
     let mut cctv_nonce = use_signal(|| 0u64);
     let mut events_on = use_signal(|| true);
+
+    // Count this open (web or app) for the admin visitor stats.
+    use_effect(move || {
+        spawn(async move {
+            let source = if cfg!(target_os = "android") { "app" } else { "web" };
+            let _ = api_send(|c, b| {
+                c.post(format!("{b}/api/visit"))
+                    .json(&serde_json::json!({ "source": source, "path": "/" }))
+            })
+            .await;
+        });
+    });
 
     // Initialise the map after mount. Retry until map.js is available.
     use_effect(move || {
@@ -1094,10 +1106,66 @@ fn SubmitPanel(
     }
 }
 
+#[derive(Deserialize, Clone, Default)]
+struct StatsWindow {
+    visits: i64,
+    people: i64,
+    #[allow(dead_code)]
+    raw: i64,
+}
+
+#[derive(Deserialize, Clone, Default)]
+struct StatsWindows {
+    today: StatsWindow,
+    days7: StatsWindow,
+    days30: StatsWindow,
+    all: StatsWindow,
+}
+
+#[derive(Deserialize, Clone)]
+struct SourceStat {
+    source: String,
+    visits: i64,
+    people: i64,
+}
+
+#[derive(Deserialize, Clone)]
+struct DayStat {
+    date: String,
+    visits: i64,
+    people: i64,
+}
+
+#[derive(Deserialize, Clone)]
+struct PathStat {
+    path: String,
+    visits: i64,
+}
+
+#[derive(Deserialize, Clone)]
+struct RecentVisit {
+    time: String,
+    ip: String,
+    source: String,
+    path: String,
+    ua: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+struct Stats {
+    windows: StatsWindows,
+    by_source: Vec<SourceStat>,
+    daily: Vec<DayStat>,
+    #[allow(dead_code)]
+    top_paths: Vec<PathStat>,
+    recent: Vec<RecentVisit>,
+}
+
 #[component]
 fn AdminPanel(onclose: EventHandler<()>) -> Element {
     let mut token = use_signal(String::new);
     let mut list = use_signal(Vec::<Event>::new);
+    let mut stats = use_signal(|| None::<Stats>);
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
 
@@ -1116,6 +1184,28 @@ fn AdminPanel(onclose: EventHandler<()>) -> Element {
                 Ok(r) if r.status().is_success() => {
                     match r.json::<Vec<Event>>().await {
                         Ok(items) => { list.set(items); error.set(None); }
+                        Err(e) => error.set(Some(e.to_string())),
+                    }
+                }
+                Ok(r) => error.set(Some(format!("Unauthorized or server error ({})", r.status()))),
+                Err(e) => error.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let load_stats = move |_| {
+        let t = token();
+        spawn(async move {
+            busy.set(true);
+            let resp = api_send(|c, b| {
+                c.get(format!("{b}/api/admin/stats")).bearer_auth(&t)
+            })
+            .await;
+            busy.set(false);
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    match r.json::<Stats>().await {
+                        Ok(s) => { stats.set(Some(s)); error.set(None); }
                         Err(e) => error.set(Some(e.to_string())),
                     }
                 }
@@ -1159,12 +1249,37 @@ fn AdminPanel(onclose: EventHandler<()>) -> Element {
                 }
                 div { class: "actions",
                     button { class: "btn primary", onclick: load, disabled: busy(), "Load pending" }
+                    button { class: "btn", onclick: load_stats, disabled: busy(), "Load visitor stats" }
                 }
                 if let Some(err) = error() {
                     div { class: "error", "{err}" }
                 }
                 for ev in list().iter() {
                     AdminRow { event: ev.clone(), decide }
+                }
+                if let Some(s) = stats() {
+                    div { class: "admin-stats",
+                        h3 { "Visitors" }
+                        p { class: "m", "Today: {s.windows.today.visits} visits · {s.windows.today.people} unique IPs" }
+                        p { class: "m", "7 days: {s.windows.days7.visits} visits · {s.windows.days7.people} unique IPs" }
+                        p { class: "m", "30 days: {s.windows.days30.visits} visits · {s.windows.days30.people} unique IPs" }
+                        p { class: "m", "All time: {s.windows.all.visits} visits · {s.windows.all.people} unique IPs" }
+                        for src in s.by_source.iter() {
+                            p { class: "m", "{src.source}: {src.visits} visits · {src.people} unique IPs (30 days)" }
+                        }
+                        h3 { "Daily (last 14 days)" }
+                        for d in s.daily.iter().take(14) {
+                            p { class: "m", "{d.date}: {d.visits} visits · {d.people} unique IPs" }
+                        }
+                        h3 { "Recent visitors" }
+                        for v in s.recent.iter() {
+                            div { class: "admin-row",
+                                div { class: "t", "{v.ip} · {v.source}" }
+                                div { class: "m", "{v.time} WIB · {v.path}" }
+                                div { class: "m", "{v.ua}" }
+                            }
+                        }
+                    }
                 }
             }
         }
