@@ -173,6 +173,7 @@ html, body, #main {
 .cctv-attr { font-size: 11px; color: var(--muted); margin-top: 10px; }
 /* CCTV card: compact panel hugging the bottom — title, snapshot and controls
    grouped together, no empty space, so the map stays visible above it */
+.card.cctv { display: flex; flex-direction: column; }
 @media (min-width: 761px) {
   .card.cctv { top: auto; max-height: calc(100% - 140px); }
 }
@@ -193,8 +194,8 @@ html, body, #main {
   .card { width: 320px; top: 92px; padding: 14px; }
   /* CCTV card side-by-side in short landscape: player left, info right,
      so the whole card fits the short screen with no scrolling */
-  .card.cctv { flex-direction: row; gap: 12px; width: 460px; }
-  .cctv-player { width: 240px; flex: 0 0 auto; }
+  .card.cctv { flex-direction: row; gap: 12px; width: 440px; }
+  .cctv-player { width: 230px; flex: 0 0 auto; }
   .cctv-info { margin-top: 0; flex: 1; min-width: 0; }
   .cctv-info .actions { margin-top: 10px; }
   .card h1 { font-size: 17px; }
@@ -204,7 +205,6 @@ html, body, #main {
   .btn { min-height: 38px; font-size: 13px; }
   .close { min-width: 36px; min-height: 36px; font-size: 19px; }
 }
-.card.cctv { display: flex; flex-direction: column; }
 
 
 
