@@ -265,7 +265,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=7" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=8" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -902,7 +902,7 @@ fn CctvCard(
         format!("{}?v={}", camera.snapshot, nonce)
     };
     rsx! {
-        div { class: "card", key: "{camera.id}",
+        div { class: "card cctv", key: "{camera.id}",
             div { style: "display:flex; justify-content:space-between; align-items:flex-start;",
                 span { class: "badge", style: "background:{camera.color};", "📹 {camera.group}" }
                 button { class: "close", title: "Close", onclick: move |_| onclose.call(()), "×" }
@@ -910,44 +910,46 @@ fn CctvCard(
             h1 { "{camera.name}" }
             div { class: "meta", "📍 {camera.location}" }
             div { class: "meta", "👤 {camera.operator}" }
-            video {
-                id: "cctv-video",
-                class: if playing || loading { "cctv-video" } else { "cctv-video hidden" },
-                controls: true,
-                muted: true,
-                autoplay: true,
-            }
-            if !playing && !loading && !camera.snapshot.is_empty() {
-                img {
-                    src: "{snap_url}",
-                    alt: "{camera.name}",
-                    onerror: {
-                        let cid = camera.id.clone();
-                        move |_| snap_fb_for.set(cid.clone())
-                    },
+            div { class: "cctv-playback",
+                video {
+                    id: "cctv-video",
+                    class: if playing || loading { "cctv-video" } else { "cctv-video hidden" },
+                    controls: true,
+                    muted: true,
+                    autoplay: true,
                 }
-            }
-            if loading {
-                div { class: "meta", "Connecting to live stream…" }
-            }
-            if let Some(err) = error {
-                div { class: "cctv-error", "{err}" }
-            }
-            div { class: "actions",
-                if playing || loading {
-                    button { class: "btn", onclick: move |_| onstop.call(()), "⏹ Stop" }
-                } else {
-                    button { class: "btn primary", onclick: move |_| onplay.call(cam_id.clone()), "▶ Watch live" }
+                if !playing && !loading && !camera.snapshot.is_empty() {
+                    img {
+                        src: "{snap_url}",
+                        alt: "{camera.name}",
+                        onerror: {
+                            let cid = camera.id.clone();
+                            move |_| snap_fb_for.set(cid.clone())
+                        },
+                    }
                 }
-                a { class: "btn", href: "{CCTV_PORTAL_URL}", target: "_blank", "Official portal" }
-                a {
-                    class: "btn",
-                    href: "https://www.google.com/maps/dir/?api=1&destination={camera.lat},{camera.lng}",
-                    target: "_blank",
-                    "Directions"
+                if loading {
+                    div { class: "meta", "Connecting to live stream…" }
                 }
+                if let Some(err) = error {
+                    div { class: "cctv-error", "{err}" }
+                }
+                div { class: "actions",
+                    if playing || loading {
+                        button { class: "btn", onclick: move |_| onstop.call(()), "⏹ Stop" }
+                    } else {
+                        button { class: "btn primary", onclick: move |_| onplay.call(cam_id.clone()), "▶ Watch live" }
+                    }
+                    a { class: "btn", href: "{CCTV_PORTAL_URL}", target: "_blank", "Official portal" }
+                    a {
+                        class: "btn",
+                        href: "https://www.google.com/maps/dir/?api=1&destination={camera.lat},{camera.lng}",
+                        target: "_blank",
+                        "Directions"
+                    }
+                }
+                div { class: "cctv-attr", "CCTV Pemkot Salatiga — Dishub / Diskominfo Kota Salatiga" }
             }
-            div { class: "cctv-attr", "CCTV Pemkot Salatiga — Dishub / Diskominfo Kota Salatiga" }
         }
     }
 }
