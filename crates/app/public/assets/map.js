@@ -281,6 +281,7 @@ window.EventMap = {
     const list = Array.isArray(urls) ? urls : [urls];
     const token = (this._cctvToken = (this._cctvToken || 0) + 1);
     const fail = () => {
+      el.dataset.cctvState = "idle";
       window.dispatchEvent(new CustomEvent("cctv-error", { detail: "Live stream unavailable right now — the camera may be offline." }));
     };
     const attempt = (i) => {
@@ -293,6 +294,7 @@ window.EventMap = {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        el.dataset.cctvState = "playing";
         el.play().catch(() => {});
         window.dispatchEvent(new CustomEvent("cctv-playing"));
       };
@@ -322,6 +324,24 @@ window.EventMap = {
     attempt(0);
   },
 
+  // Tap/click on the player: start when idle, pause when playing,
+  // resume when paused. Dispatches cctv-playing / cctv-paused.
+  toggleCctv(elId, urls) {
+    const el = document.getElementById(elId);
+    if (!el) { this.playCctv(elId, urls); return; }
+    if (el.dataset.cctvState === "playing") {
+      el.pause();
+      el.dataset.cctvState = "paused";
+      window.dispatchEvent(new CustomEvent("cctv-paused"));
+    } else if (el.dataset.cctvState === "paused") {
+      el.dataset.cctvState = "playing";
+      el.play().catch(() => {});
+      window.dispatchEvent(new CustomEvent("cctv-playing"));
+    } else {
+      this.playCctv(elId, urls);
+    }
+  },
+
   stopCctv() {
     this._cctvToken = (this._cctvToken || 0) + 1;
     if (this._hls) {
@@ -330,6 +350,7 @@ window.EventMap = {
     }
     const el = document.getElementById("cctv-video");
     if (el) {
+      el.dataset.cctvState = "idle";
       try { el.pause(); el.removeAttribute("src"); el.load(); } catch (e) {}
     }
   },

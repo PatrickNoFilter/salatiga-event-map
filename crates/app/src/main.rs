@@ -265,7 +265,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=11" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=12" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -301,6 +301,7 @@ fn App() -> Element {
     let mut cctv_loaded = use_signal(|| false);
     let mut selected_cam = use_signal(|| None::<String>);
     let mut cctv_playing = use_signal(|| false);
+    let mut cctv_paused = use_signal(|| false);
     let mut cctv_loading = use_signal(|| false);
     let mut cctv_error = use_signal(|| None::<String>);
     let mut cctv_nonce = use_signal(|| 0u64);
@@ -340,6 +341,7 @@ fn App() -> Element {
                 window.addEventListener("map-clicked", (e) => dioxus.send({kind:"clicked", point:e.detail}));
                 window.addEventListener("cctv-selected", (e) => dioxus.send({kind:"cctv-select", id:String(e.detail)}));
                 window.addEventListener("cctv-playing", () => dioxus.send({kind:"cctv-playing"}));
+                window.addEventListener("cctv-paused", () => dioxus.send({kind:"cctv-paused"}));
                 window.addEventListener("cctv-error", (e) => dioxus.send({kind:"cctv-error", message:String(e.detail || "Stream unavailable")}));
                 "#,
             );
@@ -355,6 +357,7 @@ fn App() -> Element {
                             selected_id.set(Some(id.to_string()));
                             selected_cam.set(None);
                             cctv_playing.set(false);
+                            cctv_paused.set(false);
                             cctv_loading.set(false);
                             cctv_error.set(None);
                             spawn(async move {
@@ -367,6 +370,7 @@ fn App() -> Element {
                             selected_id.set(None);
                             selected_cam.set(Some(id.to_string()));
                             cctv_playing.set(false);
+                            cctv_paused.set(false);
                             cctv_loading.set(false);
                             cctv_error.set(None);
                             cctv_nonce.set(Utc::now().timestamp() as u64);
@@ -378,11 +382,18 @@ fn App() -> Element {
                     "cctv-playing" => {
                         cctv_loading.set(false);
                         cctv_playing.set(true);
+                        cctv_paused.set(false);
                         cctv_error.set(None);
+                    }
+                    "cctv-paused" => {
+                        cctv_loading.set(false);
+                        cctv_playing.set(false);
+                        cctv_paused.set(true);
                     }
                     "cctv-error" => {
                         cctv_loading.set(false);
                         cctv_playing.set(false);
+                        cctv_paused.set(false);
                         let m = msg.get("message").and_then(|v| v.as_str()).unwrap_or("Stream unavailable").to_string();
                         cctv_error.set(Some(m));
                     }
@@ -535,6 +546,7 @@ fn App() -> Element {
     let close_camera = move |_| {
         selected_cam.set(None);
         cctv_playing.set(false);
+        cctv_paused.set(false);
         cctv_loading.set(false);
         cctv_error.set(None);
         spawn(async move {
@@ -542,24 +554,20 @@ fn App() -> Element {
         });
     };
 
-    let play_camera = move |cam_id: String| {
-        cctv_error.set(None);
-        cctv_loading.set(true);
+    // Tap/click on the player toggles play/pause (map.js toggleCctv
+    // starts the stream when idle, pauses when playing, resumes when paused).
+    let toggle_camera = move |cam_id: String| {
+        if !cctv_playing() {
+            cctv_error.set(None);
+            cctv_loading.set(true);
+        }
         spawn(async move {
             let worker = format!("{CCTV_WORKER_BASE}/cctv/{cam_id}/index.m3u8");
             let proxy = format!("{}/api/cctv-stream/{cam_id}/index.m3u8", api_base());
             eval_script(format!(
-                "window.EventMap.playCctv('cctv-video', ['{worker}', '{proxy}']);"
+                "window.EventMap.toggleCctv('cctv-video', ['{worker}', '{proxy}']);"
             ))
             .await;
-        });
-    };
-
-    let stop_camera = move |_| {
-        cctv_playing.set(false);
-        cctv_loading.set(false);
-        spawn(async move {
-            eval_script("window.EventMap.stopCctv();".into()).await;
         });
     };
 
@@ -685,12 +693,12 @@ fn App() -> Element {
             CctvCard {
                 camera: cam,
                 playing: cctv_playing(),
+                paused: cctv_paused(),
                 loading: cctv_loading(),
                 error: cctv_error(),
                 nonce: cctv_nonce(),
                 onclose: close_camera,
-                onplay: play_camera,
-                onstop: stop_camera,
+                ontoggle: toggle_camera,
             }
         }
 
@@ -880,12 +888,12 @@ fn DetailCard(event: Event, onclose: EventHandler<()>) -> Element {
 fn CctvCard(
     camera: Camera,
     playing: bool,
+    paused: bool,
     loading: bool,
     error: Option<String>,
     nonce: u64,
     onclose: EventHandler<()>,
-    onplay: EventHandler<String>,
-    onstop: EventHandler<()>,
+    ontoggle: EventHandler<String>,
 ) -> Element {
     let cam_id = camera.id.clone();
     // Snapshot: direct from the portal first; if that fails (expired TLS
@@ -903,22 +911,15 @@ fn CctvCard(
     };
     rsx! {
         div { class: "card cctv", key: "{camera.id}",
-            div { style: "display:flex; justify-content:space-between; align-items:flex-start;",
-                span { class: "badge", style: "background:{camera.color};", "📹 {camera.group}" }
-                button { class: "close", title: "Close", onclick: move |_| onclose.call(()), "×" }
-            }
-            h1 { "{camera.name}" }
-            div { class: "meta", "📍 {camera.location}" }
-            div { class: "meta", "👤 {camera.operator}" }
-            div { class: "cctv-playback",
+            // Player only: tap/click toggles play/pause. The snapshot shows
+            // until the stream starts; a play badge marks the tappable state.
+            div { class: "cctv-player", title: "Tap to play / pause", onclick: move |_| ontoggle.call(cam_id.clone()),
                 video {
                     id: "cctv-video",
-                    class: if playing || loading { "cctv-video" } else { "cctv-video hidden" },
-                    controls: true,
+                    class: if playing || loading || paused { "cctv-video" } else { "cctv-video hidden" },
                     muted: true,
-                    autoplay: true,
                 }
-                if !playing && !loading && !camera.snapshot.is_empty() {
+                if !playing && !loading && !paused && !camera.snapshot.is_empty() {
                     img {
                         src: "{snap_url}",
                         alt: "{camera.name}",
@@ -928,6 +929,22 @@ fn CctvCard(
                         },
                     }
                 }
+                if !playing {
+                    div { class: "cctv-play-overlay", span { "▶" } }
+                }
+                button {
+                    class: "close cctv-close",
+                    title: "Close",
+                    onclick: move |e| { e.stop_propagation(); onclose.call(()); },
+                    "×"
+                }
+            }
+            // Place information under the player.
+            div { class: "cctv-info",
+                span { class: "badge", style: "background:{camera.color};", "📹 {camera.group}" }
+                h1 { "{camera.name}" }
+                div { class: "meta", "📍 {camera.location}" }
+                div { class: "meta", "👤 {camera.operator}" }
                 if loading {
                     div { class: "meta", "Connecting to live stream…" }
                 }
@@ -935,11 +952,6 @@ fn CctvCard(
                     div { class: "cctv-error", "{err}" }
                 }
                 div { class: "actions",
-                    if playing || loading {
-                        button { class: "btn", onclick: move |_| onstop.call(()), "⏹ Stop" }
-                    } else {
-                        button { class: "btn primary", onclick: move |_| onplay.call(cam_id.clone()), "▶ Watch live" }
-                    }
                     a { class: "btn", href: "{CCTV_PORTAL_URL}", target: "_blank", "Official portal" }
                     a {
                         class: "btn",
