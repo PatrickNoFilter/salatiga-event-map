@@ -342,6 +342,18 @@ window.EventMap = {
     }
   },
 
+  // Point the CCTV card at the video: reset its scroll to the top after
+  // the framework re-renders (the card node is reused between cameras, so
+  // a previous scroll position would otherwise hide the player).
+  scrollCctvCardTop() {
+    const go = () => {
+      const c = document.querySelector(".card.cctv");
+      if (c) c.scrollTop = 0;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(go));
+    setTimeout(go, 120);
+  },
+
   stopCctv() {
     this._cctvToken = (this._cctvToken || 0) + 1;
     if (this._hls) {

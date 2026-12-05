@@ -191,6 +191,12 @@ html, body, #main {
   .list-item .m { font-size: 11px; }
   .badge { font-size: 10px; }
   .card { width: 320px; top: 92px; padding: 14px; }
+  /* CCTV card side-by-side in short landscape: player left, info right,
+     so the whole card fits the short screen with no scrolling */
+  .card.cctv { flex-direction: row; gap: 12px; width: 460px; }
+  .cctv-player { width: 240px; flex: 0 0 auto; }
+  .cctv-info { margin-top: 0; flex: 1; min-width: 0; }
+  .cctv-info .actions { margin-top: 10px; }
   .card h1 { font-size: 17px; }
   .card .meta { font-size: 12px; }
   .card .desc { font-size: 13px; }

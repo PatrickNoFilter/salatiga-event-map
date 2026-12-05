@@ -265,7 +265,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=12" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=13" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -375,7 +375,7 @@ fn App() -> Element {
                             cctv_error.set(None);
                             cctv_nonce.set(Utc::now().timestamp() as u64);
                             spawn(async move {
-                                eval_script("window.EventMap.stopCctv();".into()).await;
+                                eval_script("window.EventMap.stopCctv(); window.EventMap.scrollCctvCardTop();".into()).await;
                             });
                         }
                     }
@@ -592,9 +592,13 @@ fn App() -> Element {
             .map(|c| (c.lat, c.lng));
         selected_cam.set(Some(id));
         cctv_playing.set(false);
+        cctv_paused.set(false);
         cctv_loading.set(false);
         cctv_error.set(None);
         cctv_nonce.set(Utc::now().timestamp() as u64);
+        spawn(async move {
+            eval_script("window.EventMap.scrollCctvCardTop();".into()).await;
+        });
         if let Some((lat, lng)) = coords {
             spawn(async move {
                 eval_script(format!("window.EventMap.flyTo({lat},{lng},16);")).await;
@@ -789,8 +793,13 @@ fn EventRow(event: Event, on_pick: EventHandler<String>) -> Element {
 
 #[component]
 fn CctvList(cameras: Vec<Camera>, on_pick: EventHandler<String>) -> Element {
-    // Group order = first appearance in the served list, then name.
-    let mut groups: Vec<String> = Vec::new();
+    // Group order: Jl. Diponegoro (Diskominfo, yellow), then ATCS (blue),
+    // then Kompleks Sukowati (Diskominfo, green); any other group follows
+    // in first-appearance order. Then by name.
+    let mut groups: Vec<String> = ["Jl. Diponegoro", "ATCS", "Kompleks Sukowati"]
+        .iter()
+        .map(|g| g.to_string())
+        .collect();
     for c in &cameras {
         if !groups.contains(&c.group) {
             groups.push(c.group.clone());
