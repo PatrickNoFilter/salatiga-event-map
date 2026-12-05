@@ -33,7 +33,8 @@ html, body, #main {
   pointer-events: none;
 }
 .topbar .row { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
-.brand { font-weight: 800; font-size: calc(17px * var(--fs)); letter-spacing: -0.02em; white-space: nowrap; }
+.brand { font-weight: 800; font-size: calc(17px * var(--fs)); letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand .sub { font-weight: 400; font-size: calc(13px * var(--fs)); color: var(--muted); letter-spacing: 0; }
 .spacer { flex: 1; }
 .icon-btn {
   min-width: 36px; min-height: 36px; padding: 0 8px;
@@ -193,6 +194,7 @@ html, body, #main {
   /* Short landscape (rotated phones): smaller header, fonts and panels so more map shows */
   .topbar { padding: 8px 12px calc(8px + env(safe-area-inset-top)); }
   .brand { font-size: calc(15px * var(--fs)); }
+  .brand .sub { font-size: calc(11px * var(--fs)); }
   .icon-btn { min-width: 32px; min-height: 32px; font-size: calc(12px * var(--fs)); }
   .chips { margin-top: 6px; }
   .chip { min-height: 30px; padding: 0 10px; font-size: calc(12px * var(--fs)); }

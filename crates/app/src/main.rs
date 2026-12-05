@@ -665,7 +665,7 @@ fn App() -> Element {
 
         div { class: "topbar",
             div { class: "row",
-                div { class: "brand", "Salatiga Event Map" }
+                div { class: "brand", "Salatiga Event Map", span { class: "sub", " — Discover what's on in the city" } }
                 div { class: "spacer" }
                 button { class: "icon-btn", title: "Smaller text", onclick: move |_| font_scale.set((font_scale() - 0.1).max(0.8)), "A−" }
                 button { class: "icon-btn", title: "Bigger text", onclick: move |_| font_scale.set((font_scale() + 0.1).min(1.4)), "A+" }
