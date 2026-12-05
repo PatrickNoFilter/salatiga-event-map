@@ -265,7 +265,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=14" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=15" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -282,8 +282,12 @@ fn App() -> Element {
     let mut selected_id = use_signal(|| None::<String>);
     let mut loading = use_signal(|| true);
     let mut api_error = use_signal(|| None::<String>);
-    let mut category = use_signal(|| None::<String>);
     let mut free_only = use_signal(|| false);
+    // Layer mode: "all" (events + CCTV, the default), "events" or "cctv".
+    let mut mode = use_signal(|| "all".to_string());
+    let mut query = use_signal(String::new);
+    let mut font_scale = use_signal(|| 1.0f64);
+    let mut font_loaded = use_signal(|| false);
     let mut preset = use_signal(|| "all".to_string());
     let mut bounds = use_signal(|| None::<Bounds>);
     let mut map_ready = use_signal(|| false);
@@ -296,7 +300,6 @@ fn App() -> Element {
     let mut log_text = use_signal(String::new);
     let mut show_log = use_signal(|| false);
     // CCTV layer state
-    let mut cctv_on = use_signal(|| false);
     let mut cameras = use_signal(Vec::<Camera>::new);
     let mut cctv_loaded = use_signal(|| false);
     let mut selected_cam = use_signal(|| None::<String>);
@@ -305,7 +308,6 @@ fn App() -> Element {
     let mut cctv_loading = use_signal(|| false);
     let mut cctv_error = use_signal(|| None::<String>);
     let mut cctv_nonce = use_signal(|| 0u64);
-    let mut events_on = use_signal(|| true);
 
     // Count this open (web or app) for the admin visitor stats.
     use_effect(move || {
@@ -322,8 +324,9 @@ fn App() -> Element {
     // Initialise the map after mount. Retry until map.js is available.
     use_effect(move || {
         spawn(async move {
+            let apk = if cfg!(target_os = "android") { "document.documentElement.classList.add('apk');" } else { "" };
             let init = format!(
-                r#"(function(){{ const go = () => {{ if (window.EventMap) window.EventMap.init("map", [{},{}], 12); else setTimeout(go, 60); }}; go(); }})();"#,
+                r#"(function(){{ {apk} var fs = parseFloat(localStorage.getItem('sem_fs') || '1'); if (fs >= 0.8 && fs <= 1.4) document.documentElement.style.setProperty('--fs', fs); const go = () => {{ if (window.EventMap) window.EventMap.init("map", [{},{}], 12); else setTimeout(go, 60); }}; go(); }})();"#,
                 CITY_CENTER[0], CITY_CENTER[1]
             );
             eval_script(init).await;
@@ -343,6 +346,7 @@ fn App() -> Element {
                 window.addEventListener("cctv-playing", () => dioxus.send({kind:"cctv-playing"}));
                 window.addEventListener("cctv-paused", () => dioxus.send({kind:"cctv-paused"}));
                 window.addEventListener("cctv-error", (e) => dioxus.send({kind:"cctv-error", message:String(e.detail || "Stream unavailable")}));
+                dioxus.send({kind:"font", v:parseFloat(localStorage.getItem('sem_fs') || '1')});
                 "#,
             );
             loop {
@@ -378,6 +382,14 @@ fn App() -> Element {
                                 eval_script("window.EventMap.stopCctv(); window.EventMap.scrollCctvCardTop();".into()).await;
                             });
                         }
+                    }
+                    "font" => {
+                        if let Some(v) = msg.get("v").and_then(|v| v.as_f64()) {
+                            if (0.8..=1.4).contains(&v) {
+                                font_scale.set(v);
+                            }
+                        }
+                        font_loaded.set(true);
                     }
                     "cctv-playing" => {
                         cctv_loading.set(false);
@@ -438,13 +450,12 @@ fn App() -> Element {
 
     // Refetch when filters or the viewport change.
     use_effect(move || {
-        let cat = category();
         let free = free_only();
         let p = preset();
         let b = bounds();
         spawn(async move {
             loading.set(true);
-            let params = build_query(cat, free, &p, b);
+            let params = build_query(None, free, &p, b);
             match fetch_events(params).await {
                 Ok(mut list) => {
                     api_error.set(None);
@@ -462,10 +473,11 @@ fn App() -> Element {
         });
     });
 
-    // Push the loaded events into MapLibre once the map is ready.
+    // Push the (search-filtered) events into MapLibre once the map is ready.
     use_effect(move || {
         let ready = map_ready();
-        let list = events();
+        let q = query();
+        let list: Vec<Event> = events().into_iter().filter(|e| event_matches(e, &q)).collect();
         if ready {
             spawn(async move {
                 match serde_json::to_string(&list) {
@@ -479,18 +491,57 @@ fn App() -> Element {
         }
     });
 
-    // Push the camera list into MapLibre once both the map and the list exist.
+    // Cameras load at startup: events and CCTV are both shown by default.
+    use_effect(move || {
+        spawn(async move {
+            match fetch_cctv().await {
+                Ok(list) => {
+                    cameras.set(list);
+                    cctv_loaded.set(true);
+                }
+                Err(e) => toast.set(Some(format!("Cannot load cameras: {e}"))),
+            }
+        });
+    });
+
+    // Push the (search-filtered) camera list into MapLibre.
     use_effect(move || {
         let ready = map_ready();
         let cams = cameras();
-        let on = cctv_on();
+        let q = query();
         if ready && !cams.is_empty() {
+            let shown: Vec<Camera> = cams.into_iter().filter(|c| cam_matches(c, &q)).collect();
             spawn(async move {
-                if let Ok(json) = serde_json::to_string(&cams) {
-                    eval_script(format!("window.EventMap.setCctv({json}); window.EventMap.setCctvVisible({on});")).await;
+                if let Ok(json) = serde_json::to_string(&shown) {
+                    eval_script(format!("window.EventMap.setCctv({json});")).await;
                 }
             });
         }
+    });
+
+    // Layer visibility follows the mode: all / events only / cctv only.
+    use_effect(move || {
+        let m = mode();
+        let ready = map_ready();
+        if ready {
+            let ev = m != "cctv";
+            let cam = m != "events";
+            spawn(async move {
+                eval_script(format!("window.EventMap.setEventsVisible({ev}); window.EventMap.setCctvVisible({cam});")).await;
+            });
+        }
+    });
+
+    // Font size: apply the scale and persist it (after the stored value
+    // has been read back, so the mount-time default cannot overwrite it).
+    use_effect(move || {
+        let fs = font_scale();
+        if !font_loaded() {
+            return;
+        }
+        spawn(async move {
+            eval_script(format!("document.documentElement.style.setProperty('--fs', {fs}); localStorage.setItem('sem_fs', '{fs}');")).await;
+        });
     });
 
     let selected_event = {
@@ -502,45 +553,20 @@ fn App() -> Element {
         cameras().into_iter().find(|c| Some(c.id.clone()) == id)
     };
 
-    let toggle_events = move |_| {
-        let next = !events_on();
-        events_on.set(next);
-        if !next {
+    let set_mode = move |m: String| {
+        if m == "cctv" {
             selected_id.set(None);
         }
-        spawn(async move {
-            eval_script(format!("window.EventMap.setEventsVisible({next});")).await;
-        });
-    };
-
-    let toggle_cctv = move |_| {
-        let next = !cctv_on();
-        cctv_on.set(next);
-        if next {
-            if !cctv_loaded() {
-                spawn(async move {
-                    match fetch_cctv().await {
-                        Ok(list) => {
-                            cameras.set(list);
-                            cctv_loaded.set(true);
-                        }
-                        Err(e) => toast.set(Some(format!("Cannot load cameras: {e}"))),
-                    }
-                });
-            } else {
-                spawn(async move {
-                    eval_script("window.EventMap.setCctvVisible(true);".into()).await;
-                });
-            }
-        } else {
+        if m == "events" {
             selected_cam.set(None);
             cctv_playing.set(false);
             cctv_loading.set(false);
             cctv_error.set(None);
             spawn(async move {
-                eval_script("window.EventMap.stopCctv(); window.EventMap.setCctvVisible(false);".into()).await;
+                eval_script("window.EventMap.stopCctv();".into()).await;
             });
         }
+        mode.set(m);
     };
 
     let close_camera = move |_| {
@@ -639,8 +665,10 @@ fn App() -> Element {
 
         div { class: "topbar",
             div { class: "row",
-                div { class: "brand", "Salatiga Event Map", small { "Discover what's on in the city" } }
+                div { class: "brand", "Salatiga Event Map" }
                 div { class: "spacer" }
+                button { class: "icon-btn", title: "Smaller text", onclick: move |_| font_scale.set((font_scale() - 0.1).max(0.8)), "A−" }
+                button { class: "icon-btn", title: "Bigger text", onclick: move |_| font_scale.set((font_scale() + 0.1).min(1.4)), "A+" }
                 button { class: "icon-btn", title: "Submit an event", onclick: open_submit, "+" }
                 button { class: "icon-btn", title: "Admin", onclick: move |_| show_admin.set(true), "⚙" }
                 button { class: "icon-btn", title: "My location", onclick: move |_| {
@@ -651,29 +679,31 @@ fn App() -> Element {
                 button { class: "icon-btn", title: "Map log", onclick: collect_log, "Log" }
             }
             div { class: "chips",
-                button { class: chip_class(events_on()), onclick: toggle_events, "Events" }
-                button { class: if cctv_on() { "chip cctv active" } else { "chip cctv" }, onclick: toggle_cctv, "📹 Camera" }
-                button { class: chip_class(preset() == "all"), onclick: move |_| preset.set("all".into()), "All" }
-                button { class: chip_class(preset() == "today"), onclick: move |_| preset.set("today".into()), "Today" }
-                button { class: chip_class(preset() == "weekend"), onclick: move |_| preset.set("weekend".into()), "This weekend" }
-                for c in ["music", "food", "arts", "community"] {
-                    button {
-                        class: chip_class(category().as_deref() == Some(c)),
-                        onclick: move |_| {
-                            let next = if category().as_deref() == Some(c) { None } else { Some(c.to_string()) };
-                            category.set(next);
-                        },
-                        "{c}"
-                    }
-                }
+                button { class: chip_class(mode() == "all"), onclick: move |_| set_mode("all".into()), "All" }
+                button { class: chip_class(mode() == "events"), onclick: move |_| set_mode("events".into()), "Events" }
+                button { class: if mode() == "cctv" { "chip cctv active" } else { "chip cctv" }, onclick: move |_| set_mode("cctv".into()), "📹 CCTV" }
+                button { class: chip_class(preset() == "today"), onclick: move |_| preset.set(if preset() == "today" { "all".into() } else { "today".into() }), "Today" }
+                button { class: chip_class(preset() == "weekend"), onclick: move |_| preset.set(if preset() == "weekend" { "all".into() } else { "weekend".into() }), "This weekend" }
                 button { class: chip_class(free_only()), onclick: move |_| free_only.set(!free_only()), "Free" }
+            }
+            div { class: "search-row",
+                input {
+                    class: "search",
+                    r#type: "search",
+                    placeholder: "Search events, cameras, streets…",
+                    value: "{query}",
+                    oninput: move |e| query.set(e.value()),
+                }
+                if !query().is_empty() {
+                    button { class: "search-clear", title: "Clear search", onclick: move |_| query.set(String::new()), "×" }
+                }
             }
         }
 
-        if events_on() && loading() && events().is_empty() {
+        if mode() != "cctv" && loading() && events().is_empty() {
             div { class: "state-box", "Loading events…" }
         }
-        if events_on() && !loading() && events().is_empty() && api_error().is_none() {
+        if mode() != "cctv" && !loading() && events().is_empty() && api_error().is_none() {
             div { class: "state-box", "No events here. Try zooming out." }
         }
         if let Some(err) = api_error() {
@@ -683,10 +713,23 @@ fn App() -> Element {
             div { class: "state-box", "{msg}" }
         }
 
-        if cctv_on() && cctv_loaded() {
-            CctvList { cameras: cameras(), on_pick: on_pick_cam }
-        } else if events_on() {
-            EventList { events: events(), on_pick }
+        if mode() == "cctv" {
+            CctvList { cameras: cameras().into_iter().filter(|c| cam_matches(c, &query())).collect(), on_pick: on_pick_cam }
+        } else if mode() == "events" {
+            EventList { events: events().into_iter().filter(|e| event_matches(e, &query())).collect(), on_pick }
+        } else {
+            div { class: "sidebar",
+                h2 { "Events ({events().iter().filter(|e| event_matches(e, &query())).count()})" }
+                div { class: "list",
+                    for ev in events().into_iter().filter(|e| event_matches(e, &query())) {
+                        EventRow { event: ev, on_pick }
+                    }
+                    h2 { class: "sub", "Cameras ({cameras().iter().filter(|c| cam_matches(c, &query())).count()})" }
+                    for cam in sorted_cameras(cameras().into_iter().filter(|c| cam_matches(c, &query())).collect()) {
+                        CctvRow { camera: cam, on_pick: on_pick_cam }
+                    }
+                }
+            }
         }
 
         if let Some(ev) = selected_event {
@@ -756,6 +799,48 @@ fn App() -> Element {
     }
 }
 
+/// Search match: every word of the query must appear in the event's
+/// title, venue, address (street names), organizer or tags.
+fn event_matches(e: &Event, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let hay = format!("{} {} {} {} {}", e.title, e.venue_name, e.address, e.organizer, e.tags.join(" ")).to_lowercase();
+    q.split_whitespace().all(|w| hay.contains(w))
+}
+
+/// Search match for cameras: name, location (street), group, operator.
+fn cam_matches(c: &Camera, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let hay = format!("{} {} {} {}", c.name, c.location, c.group, c.operator).to_lowercase();
+    q.split_whitespace().all(|w| hay.contains(w))
+}
+
+/// Camera order: Jl. Diponegoro (yellow), ATCS (blue), Kompleks Sukowati
+/// (green), then any other group in first-appearance order; then by name.
+fn sorted_cameras(cameras: Vec<Camera>) -> Vec<Camera> {
+    let mut groups: Vec<String> = ["Jl. Diponegoro", "ATCS", "Kompleks Sukowati"]
+        .iter()
+        .map(|g| g.to_string())
+        .collect();
+    for c in &cameras {
+        if !groups.contains(&c.group) {
+            groups.push(c.group.clone());
+        }
+    }
+    let mut sorted = cameras;
+    sorted.sort_by(|a, b| {
+        let ga = groups.iter().position(|g| g == &a.group).unwrap_or(usize::MAX);
+        let gb = groups.iter().position(|g| g == &b.group).unwrap_or(usize::MAX);
+        ga.cmp(&gb).then_with(|| a.name.cmp(&b.name))
+    });
+    sorted
+}
+
 fn chip_class(active: bool) -> String {
     if active { "chip active".to_string() } else { "chip".to_string() }
 }
@@ -783,34 +868,14 @@ fn EventRow(event: Event, on_pick: EventHandler<String>) -> Element {
             class: "list-item",
             onclick: move |_| on_pick.call(event_id.clone()),
             div { class: "t", "{event.title}" }
-            div { class: "m",
-                span { class: "badge {event.category}", "{event.category}" }
-                " · {fmt_wib(&event.starts_at)} · {event.venue_name}"
-            }
+            div { class: "m", "{fmt_wib(&event.starts_at)} · {event.venue_name}" }
         }
     }
 }
 
 #[component]
 fn CctvList(cameras: Vec<Camera>, on_pick: EventHandler<String>) -> Element {
-    // Group order: Jl. Diponegoro (Diskominfo, yellow), then ATCS (blue),
-    // then Kompleks Sukowati (Diskominfo, green); any other group follows
-    // in first-appearance order. Then by name.
-    let mut groups: Vec<String> = ["Jl. Diponegoro", "ATCS", "Kompleks Sukowati"]
-        .iter()
-        .map(|g| g.to_string())
-        .collect();
-    for c in &cameras {
-        if !groups.contains(&c.group) {
-            groups.push(c.group.clone());
-        }
-    }
-    let mut sorted = cameras.clone();
-    sorted.sort_by(|a, b| {
-        let ga = groups.iter().position(|g| g == &a.group).unwrap_or(usize::MAX);
-        let gb = groups.iter().position(|g| g == &b.group).unwrap_or(usize::MAX);
-        ga.cmp(&gb).then_with(|| a.name.cmp(&b.name))
-    });
+    let sorted = sorted_cameras(cameras);
     rsx! {
         div { class: "sidebar",
             h2 { "Cameras ({sorted.len()})" }
@@ -847,8 +912,7 @@ fn DetailCard(event: Event, onclose: EventHandler<()>) -> Element {
     let share_url = format!("{share_base}/#event-{id}");
     rsx! {
         div { class: "card",
-            div { style: "display:flex; justify-content:space-between; align-items:flex-start;",
-                span { class: "badge {event.category}", "{event.category}" }
+            div { style: "display:flex; justify-content:flex-end;",
                 button { class: "close", title: "Close", onclick: move |_| onclose.call(()), "×" }
             }
             if let Some(url) = &event.image_url {

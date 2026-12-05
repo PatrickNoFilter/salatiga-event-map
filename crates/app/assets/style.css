@@ -8,6 +8,7 @@
   --focus: #1D4ED8;
   --radius: 14px;
   --shadow: 0 6px 24px rgba(27, 42, 47, 0.12);
+  --fs: 1; /* text scale, set by the A-/A+ buttons */
 }
 
 * { box-sizing: border-box; }
@@ -32,20 +33,30 @@ html, body, #main {
   pointer-events: none;
 }
 .topbar .row { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
-.brand { font-weight: 800; font-size: 18px; letter-spacing: -0.02em; }
-.brand small { display: block; font-weight: 500; font-size: 11px; color: var(--muted); }
+.brand { font-weight: 800; font-size: calc(17px * var(--fs)); letter-spacing: -0.02em; white-space: nowrap; }
 .spacer { flex: 1; }
 .icon-btn {
-  min-width: 44px; min-height: 44px;
-  border: 1px solid var(--line); border-radius: 12px;
+  min-width: 36px; min-height: 36px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 10px;
   background: var(--card); color: var(--ink);
-  font-size: 15px; cursor: pointer; box-shadow: var(--shadow);
+  font-size: calc(13px * var(--fs)); cursor: pointer; box-shadow: var(--shadow);
 }
 .chips { display: flex; gap: 8px; overflow-x: auto; margin-top: 10px; padding-bottom: 4px; pointer-events: auto; }
 .chip {
-  flex: 0 0 auto; min-height: 40px; padding: 0 14px;
+  flex: 0 0 auto; min-height: 34px; padding: 0 12px;
   border: 1px solid var(--line); border-radius: 999px;
-  background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer;
+  background: var(--card); color: var(--ink); font-size: calc(13px * var(--fs)); cursor: pointer;
+}
+.search-row { display: flex; gap: 6px; margin-top: 8px; pointer-events: auto; max-width: 520px; }
+.search {
+  flex: 1; min-height: 36px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--card); color: var(--ink); font-size: calc(13px * var(--fs));
+  box-shadow: var(--shadow); font-family: inherit;
+}
+.search-clear {
+  min-width: 36px; min-height: 36px; border: 1px solid var(--line); border-radius: 50%;
+  background: var(--card); color: var(--ink); font-size: 16px; cursor: pointer; box-shadow: var(--shadow);
 }
 .chip.active { background: var(--ink); color: #fff; border-color: var(--ink); }
 .chip:focus-visible, .icon-btn:focus-visible, button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
@@ -54,12 +65,13 @@ html, body, #main {
 
 /* Sidebar list (desktop) */
 .sidebar {
-  position: absolute; top: 120px; bottom: 20px; left: 14px; z-index: 9;
+  position: absolute; top: 160px; bottom: 20px; left: 14px; z-index: 9;
   width: 330px; display: flex; flex-direction: column;
   background: var(--card); border: 1px solid var(--line);
   border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
 }
-.sidebar h2 { margin: 0; padding: 14px 16px; font-size: 14px; border-bottom: 1px solid var(--line); }
+.sidebar h2 { margin: 0; padding: 12px 16px; font-size: calc(14px * var(--fs)); border-bottom: 1px solid var(--line); }
+.sidebar h2.sub { border-top: 1px solid var(--line); }
 .list { overflow-y: auto; flex: 1; }
 .list-item {
   display: block; width: 100%; text-align: left;
@@ -67,8 +79,8 @@ html, body, #main {
   background: var(--card); padding: 12px 16px; cursor: pointer; color: var(--ink);
 }
 .list-item:hover { background: #f2f6f5; }
-.list-item .t { font-weight: 700; font-size: 14px; }
-.list-item .m { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.list-item .t { font-weight: 700; font-size: calc(14px * var(--fs)); }
+.list-item .m { font-size: calc(12px * var(--fs)); color: var(--muted); margin-top: 3px; }
 
 /* Category badge */
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #fff; background: #444; }
@@ -89,19 +101,19 @@ html, body, #main {
 
 /* Detail card (desktop: right side; mobile: bottom sheet) */
 .card {
-  position: absolute; z-index: 11; top: 120px; right: 14px; bottom: 20px;
+  position: absolute; z-index: 11; top: 160px; right: 14px; bottom: 20px;
   width: 360px; background: var(--card); border: 1px solid var(--line);
   border-radius: var(--radius); box-shadow: var(--shadow); overflow-y: auto; padding: 18px;
 }
-.card h1 { font-size: 20px; line-height: 1.25; margin: 8px 0 4px; }
-.card .meta { color: var(--muted); font-size: 13px; margin: 4px 0; }
-.card .desc { font-size: 14px; line-height: 1.5; margin: 14px 0; white-space: pre-wrap; }
+.card h1 { font-size: calc(20px * var(--fs)); line-height: 1.25; margin: 8px 0 4px; }
+.card .meta { color: var(--muted); font-size: calc(13px * var(--fs)); margin: 4px 0; }
+.card .desc { font-size: calc(14px * var(--fs)); line-height: 1.5; margin: 14px 0; white-space: pre-wrap; }
 .card img { width: 100%; border-radius: 10px; margin-bottom: 12px; }
 .tag { display: inline-block; background: #eef2f1; color: var(--ink); border-radius: 6px; padding: 2px 8px; font-size: 11px; margin: 2px 4px 2px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .btn {
   min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line);
-  background: var(--card); color: var(--ink); font-size: 14px; cursor: pointer; text-decoration: none;
+  background: var(--card); color: var(--ink); font-size: calc(14px * var(--fs)); cursor: pointer; text-decoration: none;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -169,8 +181,8 @@ html, body, #main {
 .cctv-play-overlay span { width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 26px; display: flex; align-items: center; justify-content: center; padding-left: 4px; }
 .cctv-close { position: absolute; top: 6px; right: 6px; z-index: 2; background: rgba(255,255,255,0.85); border-radius: 50%; }
 .cctv-info { margin-top: 12px; }
-.cctv-error { color: #b91c1c; font-size: 13px; margin: 8px 0; }
-.cctv-attr { font-size: 11px; color: var(--muted); margin-top: 10px; }
+.cctv-error { color: #b91c1c; font-size: calc(13px * var(--fs)); margin: 8px 0; }
+.cctv-attr { font-size: calc(11px * var(--fs)); color: var(--muted); margin-top: 10px; }
 /* CCTV card: compact panel hugging the bottom — title, snapshot and controls
    grouped together, no empty space, so the map stays visible above it */
 .card.cctv { display: flex; flex-direction: column; }
@@ -180,29 +192,35 @@ html, body, #main {
 @media (min-width: 761px) and (max-height: 500px) {
   /* Short landscape (rotated phones): smaller header, fonts and panels so more map shows */
   .topbar { padding: 8px 12px calc(8px + env(safe-area-inset-top)); }
-  .brand { font-size: 15px; }
-  .brand small { font-size: 10px; }
-  .icon-btn { min-width: 36px; min-height: 36px; font-size: 13px; }
+  .brand { font-size: calc(15px * var(--fs)); }
+  .icon-btn { min-width: 32px; min-height: 32px; font-size: calc(12px * var(--fs)); }
   .chips { margin-top: 6px; }
-  .chip { min-height: 32px; padding: 0 10px; font-size: 12px; }
-  .sidebar { width: 300px; top: 92px; }
-  .sidebar h2 { padding: 10px 14px; font-size: 13px; }
+  .chip { min-height: 30px; padding: 0 10px; font-size: calc(12px * var(--fs)); }
+  .search-row { margin-top: 6px; }
+  .search { min-height: 32px; font-size: calc(12px * var(--fs)); }
+  .search-clear { min-width: 32px; min-height: 32px; }
+  .sidebar { width: 300px; top: 132px; }
+  .sidebar h2 { padding: 9px 14px; font-size: calc(13px * var(--fs)); }
   .list-item { padding: 8px 14px; }
-  .list-item .t { font-size: 13px; }
-  .list-item .m { font-size: 11px; }
+  .list-item .t { font-size: calc(13px * var(--fs)); }
+  .list-item .m { font-size: calc(11px * var(--fs)); }
   .badge { font-size: 10px; }
-  .card { width: 320px; top: 92px; padding: 14px; }
+  .card { width: 320px; top: 132px; padding: 14px; }
   /* CCTV card side-by-side in short landscape: player left, info right,
      so the whole card fits the short screen with no scrolling */
   .card.cctv { flex-direction: row; gap: 12px; width: 440px; }
   .cctv-player { width: 230px; flex: 0 0 auto; }
   .cctv-info { margin-top: 0; flex: 1; min-width: 0; }
   .cctv-info .actions { margin-top: 10px; }
-  .card h1 { font-size: 17px; }
-  .card .meta { font-size: 12px; }
-  .card .desc { font-size: 13px; }
-  .card.cctv { max-height: calc(100% - 104px); }
-  .btn { min-height: 38px; font-size: 13px; }
+  .card h1 { font-size: calc(17px * var(--fs)); }
+  .card .meta { font-size: calc(12px * var(--fs)); }
+  .card .desc { font-size: calc(13px * var(--fs)); }
+  .card.cctv { max-height: calc(100% - 144px); }
+  /* Cellular APK view: CCTV info below the video, not beside it */
+  html.apk .card.cctv { flex-direction: column; gap: 0; width: 340px; }
+  html.apk .cctv-player { width: 100%; }
+  html.apk .cctv-info { margin-top: 10px; }
+  .btn { min-height: 38px; font-size: calc(13px * var(--fs)); }
   .close { min-width: 36px; min-height: 36px; font-size: 19px; }
 }
 
