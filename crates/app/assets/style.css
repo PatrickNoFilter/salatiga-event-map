@@ -166,9 +166,13 @@ html, body, #main {
 .cctv-video.hidden { display: none; }
 .cctv-error { color: #b91c1c; font-size: 13px; margin: 8px 0; }
 .cctv-attr { font-size: 11px; color: var(--muted); margin-top: 10px; }
-/* CCTV card: playback block anchored to the bottom of the panel */
+/* CCTV card: compact panel hugging the bottom — title, snapshot and controls
+   grouped together, no empty space, so the map stays visible above it */
+@media (min-width: 761px) {
+  .card.cctv { top: auto; max-height: calc(100% - 140px); }
+}
 .card.cctv { display: flex; flex-direction: column; }
-.cctv-playback { margin-top: auto; }
+.cctv-playback { margin-top: 12px; }
 
 
 .admin-stats h3 { margin: 16px 0 6px; font-size: 15px; }
