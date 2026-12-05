@@ -553,7 +553,7 @@ fn App() -> Element {
         cameras().into_iter().find(|c| Some(c.id.clone()) == id)
     };
 
-    let set_mode = move |m: String| {
+    let mut set_mode = move |m: String| {
         if m == "cctv" {
             selected_id.set(None);
         }
