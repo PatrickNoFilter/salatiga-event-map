@@ -171,6 +171,12 @@ html, body, #main {
 @media (min-width: 761px) {
   .card.cctv { top: auto; max-height: calc(100% - 140px); }
 }
+@media (min-width: 761px) and (max-height: 500px) {
+  /* Short landscape (rotated phones): slimmer panels so more map shows */
+  .sidebar { width: 300px; top: 112px; }
+  .card { width: 320px; top: 112px; }
+  .card.cctv { max-height: calc(100% - 124px); }
+}
 .card.cctv { display: flex; flex-direction: column; }
 .cctv-playback { margin-top: 12px; }
 
