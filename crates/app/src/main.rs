@@ -125,6 +125,43 @@ fn fmt_wib(dt: &DateTime<Utc>) -> String {
     }
 }
 
+fn fmt_range(event: &Event) -> String {
+    let offset = FixedOffset::east_opt(WIB).unwrap();
+    let start = event.starts_at.with_timezone(&offset);
+    let Some(end_utc) = event.ends_at else {
+        return fmt_wib(&event.starts_at);
+    };
+    let end = end_utc.with_timezone(&offset);
+    if end.date_naive() == start.date_naive() {
+        return fmt_wib(&event.starts_at);
+    }
+    let date_only = |t: NaiveTime| {
+        t == NaiveTime::from_hms_opt(0, 0, 0).unwrap()
+            || t == NaiveTime::from_hms_opt(23, 59, 0).unwrap()
+    };
+    if date_only(start.time()) && date_only(end.time()) {
+        if start.format("%Y").to_string() == end.format("%Y").to_string() {
+            format!(
+                "{} \u{2013} {}",
+                start.format("%a, %d %b"),
+                end.format("%a, %d %b %Y")
+            )
+        } else {
+            format!(
+                "{} \u{2013} {}",
+                start.format("%a, %d %b %Y"),
+                end.format("%a, %d %b %Y")
+            )
+        }
+    } else {
+        format!(
+            "{} \u{2013} {}",
+            fmt_wib(&event.starts_at),
+            fmt_wib(&end_utc)
+        )
+    }
+}
+
 fn parse_local_datetime(value: &str) -> Option<DateTime<Utc>> {
     // <input type="datetime-local"> values are interpreted as city local time (WIB).
     let naive = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").ok()?;
@@ -265,7 +302,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=17" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=18" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -868,7 +905,7 @@ fn EventRow(event: Event, on_pick: EventHandler<String>) -> Element {
             class: "list-item",
             onclick: move |_| on_pick.call(event_id.clone()),
             div { class: "t", "{event.title}" }
-            div { class: "m", "{fmt_wib(&event.starts_at)} · {event.venue_name}" }
+            div { class: "m", "{fmt_range(&event)} · {event.venue_name}" }
         }
     }
 }
@@ -1380,7 +1417,7 @@ fn AdminRow(event: Event, decide: EventHandler<(String, String)>) -> Element {
     rsx! {
         div { class: "admin-row",
             div { class: "t", "{event.title}" }
-            div { class: "m", "{fmt_wib(&event.starts_at)} · {event.venue_name}" }
+            div { class: "m", "{fmt_range(&event)} · {event.venue_name}" }
             div { class: "actions",
                 button {
                     class: "btn primary",
