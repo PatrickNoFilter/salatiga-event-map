@@ -245,3 +245,24 @@ html, body, #main {
 .update-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 1200; display: flex; align-items: center; gap: 10px; background: rgba(20, 60, 40, 0.92); color: #fff; padding: 10px 14px; border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,0.35); font-size: calc(14px * var(--fs)); max-width: calc(100vw - 24px); }
 .update-btn { background: #00b22f; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
 .update-later { background: transparent; color: #cfe8d8; border: 0; padding: 8px 6px; cursor: pointer; }
+
+/* Mobile APK menu (web unchanged: menu button hidden, wrap is transparent) */
+.menu-btn { display: none; }
+.menu-wrap { display: contents; }
+.menu-backdrop { display: none; }
+@media (max-width: 760px) {
+  html.apk .menu-btn { display: block; flex: 0 0 auto; font-size: calc(17px * var(--fs)); }
+  html.apk .topbar .row { flex-wrap: nowrap; align-items: flex-start; }
+  html.apk .brand { flex: 1 1 auto; }
+  html.apk .spacer { display: block; flex: 0 0 6px; }
+  html.apk .menu-backdrop { display: block; position: fixed; inset: 0; z-index: 9; background: rgba(0,0,0,0.18); }
+  html.apk .menu-wrap { display: none; }
+  html.apk .menu-wrap.open { display: block; margin-top: 8px; padding: 10px; background: rgba(255,255,255,0.94); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); pointer-events: auto; }
+  html.apk .menu-buttons { flex-wrap: wrap; }
+  html.apk .menu-wrap .chips { margin-top: 10px; }
+}
+@media (min-width: 761px) {
+  /* Web/desktop: buttons stay on the brand line, top right */
+  .menu-buttons { position: absolute; top: 8px; right: 10px; }
+  .brand { max-width: calc(100% - 370px); }
+}

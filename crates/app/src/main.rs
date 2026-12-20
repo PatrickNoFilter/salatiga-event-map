@@ -345,7 +345,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=20" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=21" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -391,6 +391,8 @@ fn App() -> Element {
     // Self-update: (newer version, APK download URL) once GitHub answers.
     let mut update_info = use_signal(|| None::<(String, String)>);
     let mut update_dismissed = use_signal(|| false);
+    // Mobile APK menu: all header buttons + chips live behind ☰.
+    let mut show_menu = use_signal(|| false);
 
     // Count this open (web or app) for the admin visitor stats.
     use_effect(move || {
@@ -726,7 +728,7 @@ fn App() -> Element {
             });
         }
     };
-    let open_submit = move |_| {
+    let mut open_submit = move |_| {
         picked.set(None);
         pick_mode.set(true);
         show_submit.set(true);
@@ -740,7 +742,7 @@ fn App() -> Element {
 
     // Gather the map diagnostic into log_text and show the log panel.
     // The panel has a Copy log button so the text can be pasted to chat.
-    let collect_log = move |_| {
+    let mut collect_log = move |_| {
         log_text.set("Collecting map log…".into());
         show_log.set(true);
         spawn(async move {
@@ -758,20 +760,29 @@ fn App() -> Element {
     rsx! {
         div { id: "map" }
 
+        if show_menu() {
+            div { class: "menu-backdrop", onclick: move |_| show_menu.set(false) }
+        }
+
         div { class: "topbar",
             div { class: "row",
                 div { class: "brand", "Salatiga Event Map", span { class: "sub", " — Discover what's on in the city" }, span { class: "ver", " v{APP_VERSION}" } }
                 div { class: "spacer" }
+                button { class: "icon-btn menu-btn", title: "Menu", onclick: move |_| show_menu.set(!show_menu()), "☰" }
+            }
+            div { class: if show_menu() { "menu-wrap open" } else { "menu-wrap" },
+            div { class: "row menu-buttons",
                 button { class: "icon-btn", title: "Smaller text", onclick: move |_| font_scale.set((font_scale() - 0.1).max(0.8)), "A−" }
                 button { class: "icon-btn", title: "Bigger text", onclick: move |_| font_scale.set((font_scale() + 0.1).min(1.4)), "A+" }
-                button { class: "icon-btn", title: "Submit an event", onclick: open_submit, "+" }
-                button { class: "icon-btn", title: "Admin", onclick: move |_| show_admin.set(true), "⚙" }
+                button { class: "icon-btn", title: "Submit an event", onclick: move |e| { show_menu.set(false); open_submit(e); }, "+" }
+                button { class: "icon-btn", title: "Admin", onclick: move |_| { show_menu.set(false); show_admin.set(true); }, "⚙" }
                 button { class: "icon-btn", title: "My location", onclick: move |_| {
+                    show_menu.set(false);
                     spawn(async move {
                         eval_script("window.EventMap.showUserLocation();".into()).await;
                     });
                 }, "◎" }
-                button { class: "icon-btn", title: "Map log", onclick: collect_log, "Log" }
+                button { class: "icon-btn", title: "Map log", onclick: move |e| { show_menu.set(false); collect_log(e); }, "Log" }
             }
             div { class: "chips",
                 button { class: chip_class(mode() == "all"), onclick: move |_| set_mode("all".into()), "All" }
@@ -780,6 +791,7 @@ fn App() -> Element {
                 button { class: chip_class(preset() == "today"), onclick: move |_| preset.set(if preset() == "today" { "all".into() } else { "today".into() }), "Today" }
                 button { class: chip_class(preset() == "weekend"), onclick: move |_| preset.set(if preset() == "weekend" { "all".into() } else { "weekend".into() }), "This weekend" }
                 button { class: chip_class(free_only()), onclick: move |_| free_only.set(!free_only()), "Free" }
+            }
             }
             div { class: "search-row",
                 input {
