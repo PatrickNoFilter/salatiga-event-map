@@ -232,3 +232,9 @@ html, body, #main {
 
 
 .admin-stats h3 { margin: 16px 0 6px; font-size: 15px; }
+
+/* Self-update banner (Android) + header version */
+.brand .ver { font-size: calc(11px * var(--fs)); opacity: 0.65; font-weight: 400; }
+.update-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 1200; display: flex; align-items: center; gap: 10px; background: rgba(20, 60, 40, 0.92); color: #fff; padding: 10px 14px; border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,0.35); font-size: calc(14px * var(--fs)); max-width: calc(100vw - 24px); }
+.update-btn { background: #00b22f; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+.update-later { background: transparent; color: #cfe8d8; border: 0; padding: 8px 6px; cursor: pointer; }

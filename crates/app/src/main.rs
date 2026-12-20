@@ -76,6 +76,49 @@ fn remember_good_base(base: &str) {
     }
 }
 
+/// This build's version, from Cargo.toml. Shown in the header and compared
+/// against the latest GitHub release for the in-app update check.
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = v.trim().trim_start_matches('v').split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    let patch: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Ask GitHub for the latest release; if its tag is newer than this build
+/// and it carries an .apk asset, return (version, download URL). Any
+/// failure (offline, rate limit, no asset) is silent: no banner, no error.
+async fn check_for_update() -> Option<(String, String)> {
+    let resp = api_client()
+        .get("https://api.github.com/repos/PatrickNoFilter/salatiga-event-map/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "salatiga-event-map-app")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let data: serde_json::Value = resp.json().await.ok()?;
+    let tag = data.get("tag_name")?.as_str()?;
+    let latest = parse_version(tag)?;
+    let current = parse_version(APP_VERSION)?;
+    if latest <= current {
+        return None;
+    }
+    let url = data
+        .get("assets")?
+        .as_array()?
+        .iter()
+        .filter_map(|a| a.get("browser_download_url").and_then(|u| u.as_str()))
+        .find(|u| u.ends_with(".apk"))?
+        .to_string();
+    Some((tag.trim_start_matches('v').to_string(), url))
+}
+
 /// One request, tried against each base in order. Falls back only on a
 /// connection error or 5xx; a 2xx or 4xx is returned as-is. A 5xx means the
 /// request never reached the API, so retrying a POST on the other host
@@ -302,7 +345,7 @@ fn main() {
     {
         dioxus::LaunchBuilder::new()
             .with_cfg(dioxus::mobile::Config::new().with_custom_head(
-                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=18" /><script src="/assets/map.js"></script>"#.to_string(),
+                r#"<link href="/assets/maplibre-gl.css" rel="stylesheet" /><script src="/assets/maplibre-gl.js"></script><script src="/assets/hls.min.js"></script><link rel="stylesheet" href="/assets/style.css?v=19" /><script src="/assets/map.js"></script>"#.to_string(),
             ))
             .launch(App);
     }
@@ -345,6 +388,9 @@ fn App() -> Element {
     let mut cctv_loading = use_signal(|| false);
     let mut cctv_error = use_signal(|| None::<String>);
     let mut cctv_nonce = use_signal(|| 0u64);
+    // Self-update: (newer version, APK download URL) once GitHub answers.
+    let mut update_info = use_signal(|| None::<(String, String)>);
+    let mut update_dismissed = use_signal(|| false);
 
     // Count this open (web or app) for the admin visitor stats.
     use_effect(move || {
@@ -356,6 +402,18 @@ fn App() -> Element {
             })
             .await;
         });
+    });
+
+    // Android only: check GitHub for a newer release once at startup.
+    // The web build is always current, so it never checks.
+    use_effect(move || {
+        if cfg!(target_os = "android") {
+            spawn(async move {
+                if let Some(info) = check_for_update().await {
+                    update_info.set(Some(info));
+                }
+            });
+        }
     });
 
     // Initialise the map after mount. Retry until map.js is available.
@@ -702,7 +760,7 @@ fn App() -> Element {
 
         div { class: "topbar",
             div { class: "row",
-                div { class: "brand", "Salatiga Event Map", span { class: "sub", " — Discover what's on in the city" } }
+                div { class: "brand", "Salatiga Event Map", span { class: "sub", " — Discover what's on in the city" }, span { class: "ver", " v{APP_VERSION}" } }
                 div { class: "spacer" }
                 button { class: "icon-btn", title: "Smaller text", onclick: move |_| font_scale.set((font_scale() - 0.1).max(0.8)), "A−" }
                 button { class: "icon-btn", title: "Bigger text", onclick: move |_| font_scale.set((font_scale() + 0.1).min(1.4)), "A+" }
@@ -733,6 +791,23 @@ fn App() -> Element {
                 }
                 if !query().is_empty() {
                     button { class: "search-clear", title: "Clear search", onclick: move |_| query.set(String::new()), "×" }
+                }
+            }
+        }
+
+        if !update_dismissed() {
+            if let Some((ver, url)) = update_info() {
+                div { class: "update-banner",
+                    span { "Update v{ver} available" }
+                    button { class: "update-btn", onclick: move |_| {
+                        let url = url.clone();
+                        spawn(async move {
+                            // Hand the APK to the system browser/downloader;
+                            // Android then offers to install it.
+                            eval_script(format!("window.open('{url}', '_blank');")).await;
+                        });
+                    }, "Update now" }
+                    button { class: "update-later", onclick: move |_| update_dismissed.set(true), "Later" }
                 }
             }
         }
